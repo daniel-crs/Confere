@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:18
+    container_name: confere-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-confere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-confere}
+      POSTGRES_DB: ${POSTGRES_DB:-confere}
+    volumes:
+      # No PostgreSQL 18 o diretório de dados passou a ser versionado.
+      # O volume precisa apontar para /var/lib/postgresql, não para .../data.
+      - confere_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  confere_postgres_data:
