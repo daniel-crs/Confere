@@ -1,1 +1,80 @@
 @import "tailwindcss";
+
+@source inline("bg-background bg-surface text-text text-text-strong text-text-muted text-placeholder bg-primary border-border border-border-input bg-primary-glow bg-warning-bg border-warning-border text-info bg-info-bg border-info-border text-card-title text-login-title text-login-subtitle text-card-support text-label text-input text-button text-section text-alert tracking-section h-input h-button h-forgot-link py-card-y py-login-card-y px-card-x rounded-card rounded-control rounded-alert");
+
+@theme {
+  --color-background: #0b0e14;
+  --color-surface: #161b26;
+  --color-text: #f3f6fc;
+  --color-text-strong: #ffffff;
+  --color-text-muted: #8b909a;
+  --color-placeholder: #6b7280;
+  --color-primary: #f46045;
+  --color-border: rgba(41, 50, 68, 0.8);
+  --color-border-input: rgba(255, 255, 255, 0.12);
+  --color-primary-glow: rgba(244, 96, 69, 0.4);
+  --color-warning-bg: rgba(244, 96, 69, 0.12);
+  --color-warning-border: rgba(244, 96, 69, 0.35);
+  --color-info: #3b82f6;
+  --color-info-bg: rgba(59, 130, 246, 0.12);
+  --color-info-border: rgba(96, 165, 250, 0.35);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --text-card-title: 20px;
+  --text-card-title--line-height: 28px;
+  --text-login-title: 28px;
+  --text-login-title--line-height: 36px;
+  --text-login-subtitle: 16px;
+  --text-login-subtitle--line-height: 24px;
+  --text-card-support: 13px;
+  --text-card-support--line-height: 18.2px;
+  --text-label: 14px;
+  --text-label--line-height: normal;
+  --text-input: 16px;
+  --text-input--line-height: 24px;
+  --text-button: 16px;
+  --text-button--line-height: normal;
+  --text-section: 16px;
+  --text-section--line-height: 18px;
+  --text-alert: 12px;
+  --text-alert--line-height: 17.4px;
+  --tracking-section: 1.28px;
+
+  --spacing-input: 48px;
+  --spacing-button: 48px;
+  --spacing-forgot-link: 32px;
+  --spacing-card-y: 18px;
+  --spacing-login-card-y: 30px;
+  --spacing-card-x: 16px;
+
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-alert: 12px;
+}
+
+body {
+  background-color: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+@theme {
+  --content-max: 1120px;
+  --content-pad: 16px;
+}
+
+@layer theme {
+  @media (width >= 768px) {
+    :root {
+      --content-pad: 24px;
+    }
+  }
+}
+
+@utility container-page {
+    width: 100%;
+    max-width: var(--content-max);
+    margin-inline: auto;
+    padding-inline: var(--content-pad);
+}
