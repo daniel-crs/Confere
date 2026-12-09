@@ -53,7 +53,7 @@ Inserir `users` com `password_hash` preenchido. Ler `id`, `created_at` e `update
 
 ### Cenário 3 — Um cadastro confirmado por usuário
 
-Inserir o usuário A. Inserir `registrations` com `truth_declared_at` preenchido. A segunda linha com o mesmo `user_id` espera `23505` (`registrations_user_id_key`). `truth_declared_at` nulo espera `23502`. `user_id` inexistente espera `23503` (`registrations_user_id_fkey`). `DELETE FROM users` desse usuário, com a linha de cadastro presente, espera `23503`. Um outro usuário sem linha em `registrations` permanece, e `information_schema.tables` não lista tabela de rascunho.
+Inserir o usuário A. Inserir `registrations` com `truth_declared_at` preenchido. A segunda linha com o mesmo `user_id` espera `23505` (`registrations_user_id_key`). `truth_declared_at` nulo espera `23502`. `user_id` inexistente espera `23503` (`registrations_user_id_fkey`). `DELETE FROM users` desse usuário, com a linha de cadastro presente, espera `23001` (`registrations_user_id_fkey`). Um outro usuário sem linha em `registrations` permanece, e `information_schema.tables` não lista tabela de rascunho.
 
 ### Cenário 4 — Empresa, um perfil por cadastro, CNPJ único
 
@@ -89,7 +89,7 @@ Montar um usuário, um cadastro, perfil, endereço, conta bancária, um `files` 
 
 ### Cenário 12 — Arquivo ainda referenciado não sai por DELETE direto
 
-Dois casos, com linhas próprias. No primeiro, `files` referenciado por `legal_representatives.photo_file_id`. No segundo, `files` referenciado por `registration_documents.file_id`. Em cada um, `DELETE FROM files` espera `23503`, e as duas linhas (arquivo e referência) continuam.
+Dois casos, com linhas próprias. No primeiro, `files` referenciado por `legal_representatives.photo_file_id`. No segundo, `files` referenciado por `registration_documents.file_id`. Em cada um, `DELETE FROM files` espera `23001`, e as duas linhas (arquivo e referência) continuam.
 
 ## Ordem
 
@@ -104,4 +104,5 @@ Dois casos, com linhas próprias. No primeiro, `files` referenciado por `legal_r
 
 - **Trigger no PostgreSQL 13+.** O bloco usa `EXECUTE PROCEDURE`, forma aceita desde antes do 14 e ainda aceita na linha 14+, com aviso de depreciação. A imagem do repositório é `postgres:18`, que satisfaz o mínimo da spec. Aviso de depreciação não reprova. A prova do trigger é o cenário 11 (os cinco `files` somem depois do `DELETE` do cadastro) e a existência dos dois triggers no catálogo. `pg_get_triggerdef` pode exibir `EXECUTE FUNCTION`; isso não autoriza editar o arquivo. Se `postgres:18` recusar o `CREATE TRIGGER` como está no bloco, a tarefa para e relata o erro, sem alterar o SQL.
 - **`gen_random_uuid`.** No 13+ a função é do núcleo; o bloco não cria `pgcrypto`. A prova confere a versão e lê `gen_random_uuid()` no default de `id`. Um servidor anterior ao 13, ou um default trocado para `uuid_generate_v4()`, não vale como prova. O arquivo não ganha `CREATE EXTENSION`.
+- **`RESTRICT` no PostgreSQL 16+.** `DELETE` barrado por `ON DELETE RESTRICT` devolve `23001` (`restrict_violation`) no `postgres:18`. A prova espera `23001` no `DELETE FROM users` com cadastro presente (cenário 3) e no `DELETE FROM files` ainda referenciado (cenário 12). Inserir chave estrangeira inexistente continua `23503`. O DDL permanece `RESTRICT`.
 - **Banco de teste.** O volume `confere_postgres_data` guarda o banco `confere` entre subidas; ele pode já ter objetos. A prova só corre em `confere_v1_prova`, criado na hora. Sessão aberta nesse banco impede o `DROP DATABASE` do fim e o da tentativa seguinte; as sessões de `psql` fecham antes do drop. Duas provas ao mesmo tempo no mesmo nome de banco se atropelam; corre uma por vez. Os cenários 2 a 12 deixam linhas nesse banco e por isso usam chaves que não colidem entre si.

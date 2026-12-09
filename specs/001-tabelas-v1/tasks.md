@@ -147,7 +147,7 @@ O `diff` desse arquivo com o bloco fecha. Fim de linha LF ou CRLF não é desvio
 > - Quando: inserem-se duas linhas em `registrations` com o mesmo `user_id` e `truth_declared_at` não nulo.
 > - Então: a segunda falha com `23505` (`registrations_user_id_key`).
 > - E: `truth_declared_at` nulo falha com `23502`. `user_id` inexistente falha com `23503` (`registrations_user_id_fkey`).
-> - E: `DELETE FROM users` desse usuário, enquanto a linha em `registrations` existir, falha com `23503`.
+> - E: `DELETE FROM users` desse usuário, enquanto a linha em `registrations` existir, falha com `23001` (`registrations_user_id_fkey`).
 > - E: a conta sem linha em `registrations` é válida; o script não cria tabela de rascunho.
 
 - Fora deste item: editar o SQL, aplicar o script, outros cenários, apagar o banco, escolher ORM, mapear entidades TypeScript, endpoints, seed e upload. Se o cenário falha, o chat para e relata.
@@ -267,7 +267,7 @@ O `diff` desse arquivo com o bloco fecha. Fim de linha LF ou CRLF não é desvio
 
 > - Dado: uma linha em `files` referenciada por `legal_representatives.photo_file_id` ou por `registration_documents.file_id`.
 > - Quando: `DELETE FROM files` desse `id`.
-> - Então: o comando falha com `23503`. A linha em `files` e a linha que a referencia permanecem.
+> - Então: o comando falha com `23001`. A linha em `files` e a linha que a referencia permanecem.
 
 - Fora deste item: editar o SQL, aplicar o script, outros cenários, apagar o banco, escolher ORM, mapear entidades TypeScript, endpoints, seed e upload. Se o cenário falha, o chat para e relata.
 
