@@ -15,5 +15,26 @@ export declare class ContractExceptionFilter extends BaseExceptionFilter {
     catch(exception: unknown, host: ArgumentsHost): void;
     private reply;
 }
+export declare class UnauthenticatedException extends Error {
+    constructor();
+}
+export declare class ResourceNotFoundException extends Error {
+    constructor(message: string);
+}
+export declare class RegistrationExistsException extends Error {
+    constructor();
+}
+export declare class CnpjConflictException extends Error {
+    constructor();
+}
+export declare class CpfConflictException extends Error {
+    constructor();
+}
+export declare class IdentifierConflictException extends Error {
+    constructor();
+}
+export declare class PersistFailedException extends Error {
+    constructor();
+}
 export declare function loginValidationException(issues: readonly SchemaIssue[]): BadRequestException;
 export {};

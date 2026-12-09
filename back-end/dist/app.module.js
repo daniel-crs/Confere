@@ -5,11 +5,12 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
     return c > 3 && r && Object.defineProperty(target, key, r), r;
 };
 import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { ContractExceptionFilter, loginValidationException, } from './http/contract-exception.filter.js';
+import { LoginSessionInterceptor } from './session/login-session.interceptor.js';
 let AppModule = class AppModule {
 };
 AppModule = __decorate([
@@ -25,6 +26,7 @@ AppModule = __decorate([
                 }),
             },
             { provide: APP_FILTER, useClass: ContractExceptionFilter },
+            { provide: APP_INTERCEPTOR, useClass: LoginSessionInterceptor },
         ],
     })
 ], AppModule);

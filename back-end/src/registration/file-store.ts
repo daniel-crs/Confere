@@ -1,0 +1,55 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Injectable } from '@nestjs/common';
+import type { UploadedPart } from './registration.schema.js';
+
+export type SavedFile = {
+  storageKey: string;
+  mimeType: string;
+  originalFilename: string;
+  sizeBytes: number;
+};
+
+@Injectable()
+export class FileStore {
+  private readonly directory = registrationBinaryDirectory();
+
+  async saveAll(parts: readonly UploadedPart[]): Promise<SavedFile[]> {
+    await mkdir(this.directory, { recursive: true });
+    const saved: SavedFile[] = [];
+    try {
+      for (const part of parts) {
+        saved.push(await this.writePart(part));
+      }
+      return saved;
+    } catch (error) {
+      await this.discard(saved);
+      throw error;
+    }
+  }
+
+  async discard(saved: readonly SavedFile[]): Promise<void> {
+    await Promise.all(
+      saved.map((file) =>
+        rm(path.join(this.directory, file.storageKey), { force: true }),
+      ),
+    );
+  }
+
+  private async writePart(part: UploadedPart): Promise<SavedFile> {
+    const storageKey = randomUUID();
+    await writeFile(path.join(this.directory, storageKey), part.content);
+    return {
+      storageKey,
+      mimeType: part.mimeType,
+      originalFilename: part.filename,
+      sizeBytes: part.content.length,
+    };
+  }
+}
+
+export function registrationBinaryDirectory(): string {
+  return path.join(os.tmpdir(), 'confere-registration', String(process.pid));
+}

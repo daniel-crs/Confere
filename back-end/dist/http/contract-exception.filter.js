@@ -33,6 +33,83 @@ let ContractExceptionFilter = class ContractExceptionFilter extends BaseExceptio
             });
             return;
         }
+        if (exception instanceof UnauthenticatedException) {
+            this.reply(host, HttpStatus.UNAUTHORIZED, {
+                error: {
+                    code: 'unauthenticated',
+                    message: UNAUTHENTICATED_MESSAGE,
+                },
+            });
+            return;
+        }
+        if (exception instanceof ResourceNotFoundException) {
+            this.reply(host, HttpStatus.NOT_FOUND, {
+                error: {
+                    code: 'not_found',
+                    message: exception.message,
+                },
+            });
+            return;
+        }
+        if (exception instanceof RegistrationExistsException) {
+            this.reply(host, HttpStatus.CONFLICT, {
+                error: {
+                    code: 'registration_exists',
+                    message: REGISTRATION_EXISTS_MESSAGE,
+                },
+            });
+            return;
+        }
+        if (exception instanceof CnpjConflictException) {
+            this.reply(host, HttpStatus.CONFLICT, {
+                error: {
+                    code: 'cnpj_conflict',
+                    message: CNPJ_CONFLICT_MESSAGE,
+                    fields: [{ name: 'company.cnpj', message: CNPJ_CONFLICT_MESSAGE }],
+                },
+            });
+            return;
+        }
+        if (exception instanceof CpfConflictException) {
+            this.reply(host, HttpStatus.CONFLICT, {
+                error: {
+                    code: 'cpf_conflict',
+                    message: CPF_CONFLICT_MESSAGE,
+                    fields: [
+                        {
+                            name: 'legal_representative.cpf',
+                            message: CPF_CONFLICT_MESSAGE,
+                        },
+                    ],
+                },
+            });
+            return;
+        }
+        if (exception instanceof IdentifierConflictException) {
+            this.reply(host, HttpStatus.CONFLICT, {
+                error: {
+                    code: 'identifier_conflict',
+                    message: IDENTIFIER_CONFLICT_MESSAGE,
+                    fields: [
+                        { name: 'company.cnpj', message: IDENTIFIER_CONFLICT_MESSAGE },
+                        {
+                            name: 'legal_representative.cpf',
+                            message: IDENTIFIER_CONFLICT_MESSAGE,
+                        },
+                    ],
+                },
+            });
+            return;
+        }
+        if (exception instanceof PersistFailedException) {
+            this.reply(host, HttpStatus.INTERNAL_SERVER_ERROR, {
+                error: {
+                    code: 'persist_failed',
+                    message: PERSIST_FAILED_MESSAGE,
+                },
+            });
+            return;
+        }
         super.catch(exception, host);
     }
     reply(host, status, body) {
@@ -46,6 +123,54 @@ ContractExceptionFilter = __decorate([
     __metadata("design:paramtypes", [HttpAdapterHost])
 ], ContractExceptionFilter);
 export { ContractExceptionFilter };
+const UNAUTHENTICATED_MESSAGE = 'Sessão ausente ou expirada.';
+const REGISTRATION_EXISTS_MESSAGE = 'Este usuário já possui um cadastro.';
+const CNPJ_CONFLICT_MESSAGE = 'Este CNPJ já está vinculado a outro cadastro.';
+const CPF_CONFLICT_MESSAGE = 'Este CPF já está vinculado a outro cadastro.';
+const IDENTIFIER_CONFLICT_MESSAGE = 'CNPJ e CPF já estão vinculados a outro cadastro.';
+const PERSIST_FAILED_MESSAGE = 'Não foi possível salvar o cadastro.';
+export class UnauthenticatedException extends Error {
+    constructor() {
+        super(UNAUTHENTICATED_MESSAGE);
+        this.name = 'UnauthenticatedException';
+    }
+}
+export class ResourceNotFoundException extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'ResourceNotFoundException';
+    }
+}
+export class RegistrationExistsException extends Error {
+    constructor() {
+        super(REGISTRATION_EXISTS_MESSAGE);
+        this.name = 'RegistrationExistsException';
+    }
+}
+export class CnpjConflictException extends Error {
+    constructor() {
+        super(CNPJ_CONFLICT_MESSAGE);
+        this.name = 'CnpjConflictException';
+    }
+}
+export class CpfConflictException extends Error {
+    constructor() {
+        super(CPF_CONFLICT_MESSAGE);
+        this.name = 'CpfConflictException';
+    }
+}
+export class IdentifierConflictException extends Error {
+    constructor() {
+        super(IDENTIFIER_CONFLICT_MESSAGE);
+        this.name = 'IdentifierConflictException';
+    }
+}
+export class PersistFailedException extends Error {
+    constructor() {
+        super(PERSIST_FAILED_MESSAGE);
+        this.name = 'PersistFailedException';
+    }
+}
 export function loginValidationException(issues) {
     return new BadRequestException({ fields: contractFields(issues) });
 }
