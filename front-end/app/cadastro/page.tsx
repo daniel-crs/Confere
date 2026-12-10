@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { LoginForm } from "../login-form";
 import {
   loginSessionFromStored,
@@ -9,6 +9,7 @@ import {
   storeCompletedRegistration,
 } from "../login-session";
 import {
+  clearRegistrationEdit,
   emptyRegistrationDraft,
   hasFieldErrors,
   messageFromErrorBody,
@@ -16,13 +17,19 @@ import {
   postalAddressFromBody,
   postalLookupDigits,
   previousWizardStep,
+  readRegistrationEdit,
+  readRegistrationEditRevision,
+  registrationDraftFromSnapshot,
   registrationFormData,
+  registrationSnapshotFromBody,
+  subscribeRegistrationEdit,
   validateRegistrationDraft,
   validateWizardStep,
   WIZARD_STEP_TITLES,
   type FieldErrors,
   type FormStep,
   type RegistrationDraft,
+  type RegistrationSnapshot,
   type WizardStep,
 } from "../registration-draft";
 import { PrimaryButton, SecondaryButton } from "./fields";
@@ -44,27 +51,74 @@ export default function CadastroPage() {
     emptyLoginStore,
   );
   const session = loginSessionFromStored(raw);
+  const editRevision = useSyncExternalStore(
+    subscribeRegistrationEdit,
+    readRegistrationEditRevision,
+    emptyRegistrationEditRevision,
+  );
   const [forcedLogin, setForcedLogin] = useState(false);
+  const showLogin = useCallback(() => {
+    setForcedLogin(true);
+  }, []);
 
   if (forcedLogin || session === null) {
     return <LoginForm />;
   }
 
-  return <RegistrationWizard onSessionLost={() => setForcedLogin(true)} />;
+  return <RegistrationWizard key={editRevision} onSessionLost={showLogin} />;
 }
 
 function RegistrationWizard({ onSessionLost }: { onSessionLost: () => void }) {
   const router = useRouter();
-  const [step, setStep] = useState<WizardStep>(1);
-  const [draft, setDraft] = useState<RegistrationDraft>(emptyRegistrationDraft);
+  const [editor] = useState(initialRegistrationEditor);
+  const [step, setStep] = useState<WizardStep>(editor.step);
+  const [draft, setDraft] = useState<RegistrationDraft>(editor.draft);
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [returnAfterStep, setReturnAfterStep] = useState<FormStep | undefined>(undefined);
+  const [returnAfterStep, setReturnAfterStep] = useState<FormStep | undefined>(
+    editor.returnAfterStep,
+  );
   const [postalNotice, setPostalNotice] = useState("");
   const [truthDeclared, setTruthDeclared] = useState(false);
   const [submitMessage, setSubmitMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [ready, setReady] = useState(editor.ready);
   const postalRequest = useRef(0);
   const submitLock = useRef(false);
+
+  useEffect(() => {
+    if (!editor.updating) {
+      clearRegistrationEdit();
+      return;
+    }
+    if (editor.ready) {
+      return;
+    }
+    const session = loginSessionFromStored(readStoredLoginRaw());
+    if (session === null) {
+      onSessionLost();
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    void loadRegistrationSnapshot(session.token, controller.signal).then((outcome) => {
+      if (!active) {
+        return;
+      }
+      if (outcome === "unauthenticated") {
+        onSessionLost();
+        return;
+      }
+      if (outcome !== "unavailable") {
+        setDraft(registrationDraftFromSnapshot(outcome));
+        setStep(1);
+      }
+      setReady(true);
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [editor, onSessionLost]);
 
   function continueStep() {
     if (!hasStoredSession()) {
@@ -96,10 +150,15 @@ function RegistrationWizard({ onSessionLost }: { onSessionLost: () => void }) {
     setErrors({});
     setSubmitMessage("");
     if (step === 1) {
-      router.push("/home");
+      leaveWizard();
       return;
     }
     setStep(previousWizardStep(step));
+  }
+
+  function leaveWizard() {
+    clearRegistrationEdit();
+    router.push("/home");
   }
 
   function goToPanel() {
@@ -107,7 +166,7 @@ function RegistrationWizard({ onSessionLost }: { onSessionLost: () => void }) {
       onSessionLost();
       return;
     }
-    router.push("/home");
+    leaveWizard();
   }
 
   function editSection(target: FormStep) {
@@ -208,11 +267,17 @@ function RegistrationWizard({ onSessionLost }: { onSessionLost: () => void }) {
     setSubmitting(true);
     setSubmitMessage("");
     try {
-      const response = await postRegistration(session.token, draft);
+      const response = session.has_registration
+        ? await putRegistration(session.token, draft)
+        : await postRegistration(session.token, draft);
       if (response === null) {
         return;
       }
-      if (response.status === 201) {
+      const saved = session.has_registration
+        ? response.status === 200
+        : response.status === 201;
+      if (saved) {
+        clearRegistrationEdit();
         storeCompletedRegistration(session.token);
         router.push("/home");
         return;
@@ -226,6 +291,14 @@ function RegistrationWizard({ onSessionLost }: { onSessionLost: () => void }) {
       submitLock.current = false;
       setSubmitting(false);
     }
+  }
+
+  if (!ready) {
+    return (
+      <main>
+        <div className="container-page py-16" />
+      </main>
+    );
   }
 
   return (
@@ -326,6 +399,95 @@ function hasStoredSession(): boolean {
   return loginSessionFromStored(readStoredLoginRaw()) !== null;
 }
 
+function initialRegistrationEditor(): {
+  updating: boolean;
+  ready: boolean;
+  step: WizardStep;
+  draft: RegistrationDraft;
+  returnAfterStep: FormStep | undefined;
+} {
+  const session = loginSessionFromStored(readStoredLoginRaw());
+  const updating = session !== null && session.has_registration;
+  if (!updating) {
+    return {
+      updating: false,
+      ready: true,
+      step: 1,
+      draft: emptyRegistrationDraft(),
+      returnAfterStep: undefined,
+    };
+  }
+  const intent = readRegistrationEdit();
+  if (intent === null) {
+    return {
+      updating: true,
+      ready: false,
+      step: 1,
+      draft: emptyRegistrationDraft(),
+      returnAfterStep: undefined,
+    };
+  }
+  return {
+    updating: true,
+    ready: true,
+    step: intent.step,
+    draft: registrationDraftFromSnapshot(intent.snapshot),
+    returnAfterStep: intent.mode === "edit" ? intent.step : undefined,
+  };
+}
+
+async function loadRegistrationSnapshot(
+  token: string,
+  signal: AbortSignal,
+): Promise<RegistrationSnapshot | "unauthenticated" | "unavailable"> {
+  try {
+    const response = await fetch("/v1/registrations/me", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal,
+    });
+    if (response.status === 401) {
+      return "unauthenticated";
+    }
+    if (response.status !== 200) {
+      return "unavailable";
+    }
+    const snapshot = registrationSnapshotFromBody(await readJson(response));
+    if (snapshot === null) {
+      return "unavailable";
+    }
+    return snapshot;
+  } catch (error) {
+    if (isAbortError(error) || error instanceof TypeError) {
+      return "unavailable";
+    }
+    throw error;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+async function putRegistration(
+  token: string,
+  draft: RegistrationDraft,
+): Promise<Response | null> {
+  try {
+    return await fetch("/v1/registrations/me", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}` },
+      body: registrationFormData(draft),
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 async function postRegistration(
   token: string,
   draft: RegistrationDraft,
@@ -362,4 +524,8 @@ function subscribeToLoginStore(): () => void {
 
 function emptyLoginStore(): string | null {
   return null;
+}
+
+function emptyRegistrationEditRevision(): number {
+  return 0;
 }

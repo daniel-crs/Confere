@@ -8,6 +8,7 @@ import type {
   CompanyDraft,
   DocumentsDraft,
   FieldErrors,
+  FileSlot,
   FormStep,
   RegistrationDraft,
   RepresentativeDraft,
@@ -224,9 +225,12 @@ export function RepresentativeStep({
       <FileField
         name="legal_representative.photo"
         label="Foto"
-        file={representative.photo}
+        file={representative.photo.file}
+        savedName={representative.photo.savedName}
         error={errors["legal_representative.photo"]}
-        onSelect={(photo) => change({ photo })}
+        onSelect={(file) =>
+          change({ photo: { file, savedName: representative.photo.savedName } })
+        }
       />
     </div>
   );
@@ -309,9 +313,15 @@ export function DocumentsStep({
           key={field.name}
           name={field.name}
           label={field.label}
-          file={documents[field.key]}
+          file={documents[field.key].file}
+          savedName={documents[field.key].savedName}
           error={errors[field.name]}
-          onSelect={(file) => onChange({ ...documents, [field.key]: file })}
+          onSelect={(file) =>
+            onChange({
+              ...documents,
+              [field.key]: { file, savedName: documents[field.key].savedName },
+            })
+          }
         />
       ))}
     </div>
@@ -354,7 +364,7 @@ export function ReviewStep({
         <ReviewLine label="RG" value={draft.legalRepresentative.rg} />
         <ReviewLine label="Data de nascimento" value={draft.legalRepresentative.birth_date} />
         <ReviewLine label="Cargo" value={draft.legalRepresentative.role} />
-        <ReviewLine label="Foto" value={fileName(draft.legalRepresentative.photo)} />
+        <ReviewLine label="Foto" value={fileSlotName(draft.legalRepresentative.photo)} />
       </ReviewSection>
       <ReviewSection title="Banco" onEdit={() => onEdit(4)}>
         <ReviewLine label="Banco" value={draft.bankAccount.bank_name} />
@@ -365,16 +375,19 @@ export function ReviewStep({
         <ReviewLine label="Chave PIX" value={draft.bankAccount.pix_key} />
       </ReviewSection>
       <ReviewSection title="Documentos" onEdit={() => onEdit(5)}>
-        <ReviewLine label="Cartão CNPJ" value={fileName(draft.documents.cnpj_card)} />
+        <ReviewLine label="Cartão CNPJ" value={fileSlotName(draft.documents.cnpj_card)} />
         <ReviewLine
           label="Comprovante de endereço da empresa"
-          value={fileName(draft.documents.company_address_proof)}
+          value={fileSlotName(draft.documents.company_address_proof)}
         />
         <ReviewLine
           label="Documento de identidade do representante legal"
-          value={fileName(draft.documents.legal_rep_id)}
+          value={fileSlotName(draft.documents.legal_rep_id)}
         />
-        <ReviewLine label="Comprovante bancário" value={fileName(draft.documents.bank_proof)} />
+        <ReviewLine
+          label="Comprovante bancário"
+          value={fileSlotName(draft.documents.bank_proof)}
+        />
       </ReviewSection>
       <label className="flex items-center gap-2 text-label text-text">
         <input
@@ -424,6 +437,9 @@ function ReviewLine({ label, value }: { label: string; value: string }) {
   );
 }
 
-function fileName(file: File | null): string {
-  return file === null ? "" : file.name;
+function fileSlotName(slot: FileSlot): string {
+  if (slot.file !== null) {
+    return slot.file.name;
+  }
+  return slot.savedName ?? "";
 }

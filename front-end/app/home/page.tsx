@@ -10,6 +10,11 @@ import {
 } from "react";
 import { LoginForm } from "../login-form";
 import { loginSessionFromStored, readStoredLoginRaw } from "../login-session";
+import {
+  registrationSnapshotFromBody,
+  storeRegistrationEdit,
+  type FormStep,
+} from "../registration-draft";
 
 const EMPTY_HOME_MESSAGE = "Você ainda não tem um cadastro salvo";
 const CHECKLIST_TITLE = "O que você vai precisar";
@@ -132,6 +137,7 @@ function RegisteredHome({
   token: string;
   onUnauthenticated: () => void;
 }) {
+  const router = useRouter();
   const [registration, setRegistration] = useState<RegistrationView | null>(null);
   const [emailSends, setEmailSends] = useState<EmailSendView[] | null>(null);
 
@@ -171,10 +177,30 @@ function RegisteredHome({
       ? STATUS_NOT_SENT
       : `Enviado em ${registration.email_send_status.last_sent_at}`;
 
+  function openEditor(mode: "update" | "edit", step: FormStep) {
+    if (loginSessionFromStored(readStoredLoginRaw()) === null) {
+      onUnauthenticated();
+      return;
+    }
+    const snapshot = registrationSnapshotFromBody(registration);
+    if (snapshot === null) {
+      return;
+    }
+    storeRegistrationEdit({ mode, step, snapshot });
+    router.push("/cadastro");
+  }
+
   return (
     <main>
       <div className="container-page flex flex-col gap-4 py-16">
         <h1 className="text-login-title text-text-strong">Home com cadastro</h1>
+        <button
+          type="button"
+          onClick={() => openEditor("update", 1)}
+          className="h-button w-fit rounded-control bg-primary px-4 text-button text-text-strong"
+        >
+          Atualizar dados
+        </button>
 
         <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
           <h2 className="text-card-title text-text-strong">Status de envio</h2>
@@ -199,7 +225,7 @@ function RegisteredHome({
           )}
         </section>
 
-        <HomeSection title="Empresa">
+        <HomeSection title="Empresa" onEdit={() => openEditor("edit", 1)}>
           <HomeLine label="CNPJ" value={registration.company.cnpj} />
           <HomeLine label="Razão social" value={registration.company.legal_name} />
           <HomeLine
@@ -215,7 +241,7 @@ function RegisteredHome({
           <HomeLine label="Site" value={registration.company.website ?? ""} />
         </HomeSection>
 
-        <HomeSection title="Endereço">
+        <HomeSection title="Endereço" onEdit={() => openEditor("edit", 2)}>
           <HomeLine label="CEP" value={registration.address.postal_code} />
           <HomeLine label="Logradouro" value={registration.address.street} />
           <HomeLine label="Bairro" value={registration.address.neighborhood} />
@@ -227,7 +253,7 @@ function RegisteredHome({
           />
         </HomeSection>
 
-        <HomeSection title="Representante">
+        <HomeSection title="Representante" onEdit={() => openEditor("edit", 3)}>
           <HomeLine
             label="Nome completo"
             value={registration.legal_representative.full_name}
@@ -247,7 +273,7 @@ function RegisteredHome({
           />
         </HomeSection>
 
-        <HomeSection title="Banco">
+        <HomeSection title="Banco" onEdit={() => openEditor("edit", 4)}>
           <HomeLine label="Banco" value={registration.bank_account.bank_name} />
           <HomeLine label="Agência" value={registration.bank_account.agency} />
           <HomeLine
@@ -268,7 +294,7 @@ function RegisteredHome({
           />
         </HomeSection>
 
-        <HomeSection title="Documentos">
+        <HomeSection title="Documentos" onEdit={() => openEditor("edit", 5)}>
           {registration.documents.map((document) => (
             <FileDownload
               key={document.document_type}
@@ -289,14 +315,25 @@ function RegisteredHome({
 
 function HomeSection({
   title,
+  onEdit,
   children,
 }: {
   title: string;
+  onEdit: () => void;
   children: ReactNode;
 }) {
   return (
     <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
-      <h2 className="text-card-title text-text-strong">{title}</h2>
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-card-title text-text-strong">{title}</h2>
+        <button
+          type="button"
+          onClick={onEdit}
+          className="h-button rounded-control border border-border-input bg-background px-3 text-button text-text-strong"
+        >
+          Editar
+        </button>
+      </div>
       {children}
     </section>
   );
