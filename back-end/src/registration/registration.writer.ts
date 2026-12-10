@@ -2,6 +2,8 @@ import type { PoolClient } from 'pg';
 import type {
   RegistrationDraft,
   RegistrationRepository,
+  RegistrationUpdateDraft,
+  RegistrationUpdateResult,
   RegistrationView,
 } from './registration.repository.js';
 
@@ -13,6 +15,11 @@ export abstract class RegistrationWriter {
     client: PoolClient,
     draft: RegistrationDraft,
   ): Promise<RegistrationView>;
+
+  abstract update(
+    client: PoolClient,
+    draft: RegistrationUpdateDraft,
+  ): Promise<RegistrationUpdateResult>;
 }
 
 export class DatabaseRegistrationWriter extends RegistrationWriter {
@@ -26,10 +33,21 @@ export class DatabaseRegistrationWriter extends RegistrationWriter {
   ): Promise<RegistrationView> {
     return this.registrations.insertRegistration(client, draft);
   }
+
+  update(
+    client: PoolClient,
+    draft: RegistrationUpdateDraft,
+  ): Promise<RegistrationUpdateResult> {
+    return this.registrations.updateRegistration(client, draft);
+  }
 }
 
 export class FailingRegistrationWriter extends RegistrationWriter {
   write(): Promise<RegistrationView> {
+    throw new Error('A gravação do cadastro não concluiu.');
+  }
+
+  update(): Promise<RegistrationUpdateResult> {
     throw new Error('A gravação do cadastro não concluiu.');
   }
 }
