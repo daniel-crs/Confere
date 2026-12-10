@@ -40,9 +40,16 @@ $ npm run start
 # watch mode
 $ npm run start:dev
 
-# production mode
+# production mode (requires a prior build)
+$ npm run build
 $ npm run start:prod
 ```
+
+### `dist/` não é versionado
+
+A saída compilada em `dist/` é gerada por `npm run build` e fica fora do Git. O trabalho do dia a dia usa `src/` com `npm run start` ou `npm run start:dev`.
+
+**Cuidado para produção / `start:prod`:** depois de clonar ou puxar alterações, rode sempre `npm run build` antes de `npm run start:prod`. Scripts ou deploys que sobem com `node dist/main` precisam incluir esse build; sem ele o processo falha porque `dist/` está ausente ou desatualizado. Não assuma que o clone de outra pessoa já traz um `dist/` atual.
 
 ## Run tests
 

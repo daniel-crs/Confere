@@ -33,6 +33,13 @@ export function storeLogin(session: LoginSession): void {
   );
 }
 
+export function storeCompletedRegistration(token: string): void {
+  storeLogin({
+    token,
+    has_registration: true,
+  });
+}
+
 export function loginSessionFromBody(body: unknown): LoginSession | null {
   return toLoginSession(body);
 }
