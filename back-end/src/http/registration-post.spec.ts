@@ -198,6 +198,7 @@ describe('POST /v1/registrations', () => {
     expect(findTakenIdentifiers).toHaveBeenCalledWith(
       '11222333000181',
       '52998224725',
+      undefined,
     );
     const recordedAt = calls.find((call) =>
       call.sql.includes('INSERT INTO registrations'),

@@ -3,6 +3,7 @@ import { FilesController } from '../files/files.controller.js';
 import { SessionGuard } from '../session/session.guard.js';
 import { FileStore } from './file-store.js';
 import { RegistrationExistsGuard } from './registration-exists.guard.js';
+import { RegistrationRequiresGuard } from './registration-requires.guard.js';
 import { RegistrationController } from './registration.controller.js';
 import { RegistrationRepository } from './registration.repository.js';
 import { RegistrationService } from './registration.service.js';
@@ -18,6 +19,7 @@ import {
     RegistrationRepository,
     SessionGuard,
     RegistrationExistsGuard,
+    RegistrationRequiresGuard,
     FileStore,
     {
       provide: RegistrationWriter,
