@@ -2,6 +2,7 @@ import { parseMultipartBody } from './registration.multipart.js';
 import {
   MAX_REGISTRATION_FILE_BYTES,
   registrationSchema,
+  registrationUpdateSchema,
   type UploadedPart,
 } from './registration.schema.js';
 
@@ -249,6 +250,153 @@ describe('registrationSchema', () => {
       registrationSchema.safeParse({ ...exampleParts(), extra: '1' }).success,
     ).toBe(false);
   });
+
+  it('continua exigindo os cinco arquivos no POST', () => {
+    const withoutFiles = exampleParts();
+    for (const name of [
+      'legal_representative.photo',
+      'documents.cnpj_card',
+      'documents.company_address_proof',
+      'documents.legal_rep_id',
+      'documents.bank_proof',
+    ] as const) {
+      delete withoutFiles[name];
+    }
+
+    expect(fieldMessages(withoutFiles)).toEqual(
+      expect.arrayContaining([
+        { name: 'legal_representative.photo', message: 'Arquivo obrigatório.' },
+        { name: 'documents.cnpj_card', message: 'Arquivo obrigatório.' },
+        {
+          name: 'documents.company_address_proof',
+          message: 'Arquivo obrigatório.',
+        },
+        { name: 'documents.legal_rep_id', message: 'Arquivo obrigatório.' },
+        { name: 'documents.bank_proof', message: 'Arquivo obrigatório.' },
+      ]),
+    );
+  });
+});
+
+describe('registrationUpdateSchema', () => {
+  it('aceita os cinco arquivos omitidos', () => {
+    const withoutFiles = exampleParts();
+    for (const name of [
+      'legal_representative.photo',
+      'documents.cnpj_card',
+      'documents.company_address_proof',
+      'documents.legal_rep_id',
+      'documents.bank_proof',
+    ] as const) {
+      delete withoutFiles[name];
+    }
+
+    const parsed = registrationUpdateSchema.parse(withoutFiles);
+    expect(parsed.legal_representative.photo).toBeUndefined();
+    expect(parsed.documents.cnpj_card).toBeUndefined();
+    expect(parsed.documents.company_address_proof).toBeUndefined();
+    expect(parsed.documents.legal_rep_id).toBeUndefined();
+    expect(parsed.documents.bank_proof).toBeUndefined();
+    expect(parsed.company.legal_name).toBe('Padaria Exemplo Ltda');
+  });
+
+  it('recusa declaração diferente de true', () => {
+    for (const truth of ['false', undefined, 'yes'] as const) {
+      const parts = exampleParts();
+      for (const name of [
+        'legal_representative.photo',
+        'documents.cnpj_card',
+        'documents.company_address_proof',
+        'documents.legal_rep_id',
+        'documents.bank_proof',
+      ] as const) {
+        delete parts[name];
+      }
+      if (truth === undefined) {
+        delete parts.truth_declared;
+      } else {
+        parts.truth_declared = truth;
+      }
+      expect(updateFieldMessages(parts)).toEqual(
+        expect.arrayContaining([
+          {
+            name: 'truth_declared',
+            message: 'A declaração de veracidade é obrigatória.',
+          },
+        ]),
+      );
+    }
+  });
+
+  it('valida MIME e tamanho quando o arquivo é enviado', () => {
+    expect(
+      updateFieldMessages(
+        exampleParts({
+          'documents.cnpj_card': file(
+            'cartao-cnpj.pdf',
+            'text/plain',
+            Buffer.from('texto'),
+          ),
+        }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          name: 'documents.cnpj_card',
+          message: 'O arquivo deve ser PDF, JPG ou PNG.',
+        },
+      ]),
+    );
+    expect(
+      updateFieldMessages(
+        exampleParts({
+          'documents.legal_rep_id': file(
+            'identidade.png',
+            'image/png',
+            Buffer.alloc(MAX_REGISTRATION_FILE_BYTES + 1),
+          ),
+        }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          name: 'documents.legal_rep_id',
+          message: 'O arquivo excede 10 MB.',
+        },
+      ]),
+    );
+
+    const accepted = registrationUpdateSchema.parse(
+      exampleParts({
+        'documents.cnpj_card': file(
+          'cartao-cnpj-atualizado.pdf',
+          'application/pdf',
+          Buffer.from('novo'),
+        ),
+      }),
+    );
+    expect(accepted.documents.cnpj_card?.filename).toBe(
+      'cartao-cnpj-atualizado.pdf',
+    );
+  });
+
+  it('recusa texto obrigatório omitido', () => {
+    const parts = exampleParts({ 'company.legal_name': '' });
+    for (const name of [
+      'legal_representative.photo',
+      'documents.cnpj_card',
+      'documents.company_address_proof',
+      'documents.legal_rep_id',
+      'documents.bank_proof',
+    ] as const) {
+      delete parts[name];
+    }
+    expect(updateFieldMessages(parts)).toEqual(
+      expect.arrayContaining([
+        { name: 'company.legal_name', message: 'Campo obrigatório.' },
+      ]),
+    );
+  });
 });
 
 describe('parseMultipartBody', () => {
@@ -345,7 +493,20 @@ function file(
 function fieldMessages(
   parts: Record<string, unknown>,
 ): Array<{ name: string; message: string }> {
-  const parsed = registrationSchema.safeParse(parts);
+  return schemaFieldMessages(registrationSchema, parts);
+}
+
+function updateFieldMessages(
+  parts: Record<string, unknown>,
+): Array<{ name: string; message: string }> {
+  return schemaFieldMessages(registrationUpdateSchema, parts);
+}
+
+function schemaFieldMessages(
+  schema: typeof registrationSchema | typeof registrationUpdateSchema,
+  parts: Record<string, unknown>,
+): Array<{ name: string; message: string }> {
+  const parsed = schema.safeParse(parts);
   if (parsed.success) {
     return [];
   }
