@@ -70,6 +70,289 @@ describe('RegistrationRepository', () => {
     await expect(repository.hasRegistration('user-1')).resolves.toBe(true);
   });
 
+  it('lê o agregado sem ids de filhos, storage_key nem escrita', async () => {
+    query
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+            truth_declared_at: new Date('2026-12-02T17:40:00.000Z'),
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+            updated_at: new Date('2026-12-02T17:40:00.000Z'),
+            last_sent_at: null,
+            cnpj: '11222333000181',
+            legal_name: 'Padaria Exemplo Ltda',
+            trade_name: 'Padaria Exemplo',
+            opening_date: '2014-05-12',
+            company_email: 'contato@padariaexemplo.com.br',
+            phone: '11987654321',
+            website: 'https://padariaexemplo.com.br',
+            postal_code: '01310100',
+            street: 'Avenida Paulista',
+            neighborhood: 'Bela Vista',
+            city: 'São Paulo',
+            uf: 'SP',
+            complement: 'Sala 12',
+            full_name: 'Maria Souza',
+            cpf: '52998224725',
+            rg: '123456789 SSP/SP',
+            birth_date: '1986-09-03',
+            role: 'Sócia-administradora',
+            photo_id: '11111111-2222-4333-8444-555555555551',
+            photo_mime_type: 'image/jpeg',
+            photo_size_bytes: '245760',
+            photo_original_filename: 'foto-3x4.jpg',
+            photo_created_at: new Date('2026-11-20T13:00:00.000Z'),
+            bank_name: 'Banco do Brasil',
+            agency: '1234-5',
+            account_number: '123456-7',
+            account_type: 'checking',
+            pix_key_type: 'email',
+            pix_key: 'contato@padariaexemplo.com.br',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            document_type: 'cnpj_card',
+            file_id: '11111111-2222-4333-8444-555555555552',
+            mime_type: 'application/pdf',
+            size_bytes: '184320',
+            original_filename: 'cartao-cnpj.pdf',
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+          },
+          {
+            document_type: 'company_address_proof',
+            file_id: '11111111-2222-4333-8444-555555555553',
+            mime_type: 'application/pdf',
+            size_bytes: '204800',
+            original_filename: 'comprovante-endereco.pdf',
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+          },
+          {
+            document_type: 'legal_rep_id',
+            file_id: '11111111-2222-4333-8444-555555555554',
+            mime_type: 'image/png',
+            size_bytes: '512000',
+            original_filename: 'identidade.png',
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+          },
+          {
+            document_type: 'bank_proof',
+            file_id: '11111111-2222-4333-8444-555555555555',
+            mime_type: 'image/jpeg',
+            size_bytes: '307200',
+            original_filename: 'comprovante-bancario.jpg',
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+          },
+        ],
+      });
+
+    const view = await repository.findOwn('user-1');
+
+    expect(view).toMatchObject({
+      id: '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      truth_declared_at: '2026-12-02T17:40:00.000Z',
+      email_send_status: { state: 'not_sent', last_sent_at: null },
+      company: { legal_name: 'Padaria Exemplo Ltda', cnpj: '11222333000181' },
+      legal_representative: {
+        full_name: 'Maria Souza',
+        photo: {
+          id: '11111111-2222-4333-8444-555555555551',
+          download_path: '/v1/files/11111111-2222-4333-8444-555555555551',
+          size_bytes: 245760,
+        },
+      },
+      documents: [
+        { document_type: 'cnpj_card' },
+        { document_type: 'company_address_proof' },
+        { document_type: 'legal_rep_id' },
+        { document_type: 'bank_proof' },
+      ],
+    });
+    expect(JSON.stringify(view)).not.toMatch(
+      /storage_key|password_hash|"password"/,
+    );
+    expect(query.mock.calls[0]?.[0] as string).not.toMatch(
+      /\b(INSERT|UPDATE|DELETE)\b/i,
+    );
+    expect(query.mock.calls[0]?.[0] as string).not.toMatch(/storage_key/);
+    expect(query.mock.calls[1]?.[0] as string).toMatch(
+      /WHEN 'cnpj_card' THEN 1/,
+    );
+  });
+
+  it('deriva email_send_status sent a partir do maior sent_at', async () => {
+    query
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'reg-1',
+            truth_declared_at: new Date('2026-12-02T17:40:00.000Z'),
+            created_at: new Date('2026-11-20T13:00:00.000Z'),
+            updated_at: new Date('2026-12-02T17:40:00.000Z'),
+            last_sent_at: new Date('2026-11-21T15:30:00.000Z'),
+            cnpj: '11222333000181',
+            legal_name: 'Padaria Exemplo Ltda',
+            trade_name: null,
+            opening_date: '2014-05-12',
+            company_email: 'contato@padariaexemplo.com.br',
+            phone: '11987654321',
+            website: null,
+            postal_code: '01310100',
+            street: 'Avenida Paulista',
+            neighborhood: 'Bela Vista',
+            city: 'São Paulo',
+            uf: 'SP',
+            complement: null,
+            full_name: 'Maria Souza',
+            cpf: '52998224725',
+            rg: '123456789 SSP/SP',
+            birth_date: '1986-09-03',
+            role: 'Sócia-administradora',
+            photo_id: '11111111-2222-4333-8444-555555555551',
+            photo_mime_type: 'image/jpeg',
+            photo_size_bytes: 245760,
+            photo_original_filename: 'foto-3x4.jpg',
+            photo_created_at: new Date('2026-11-20T13:00:00.000Z'),
+            bank_name: 'Banco do Brasil',
+            agency: '1234-5',
+            account_number: '123456-7',
+            account_type: 'checking',
+            pix_key_type: null,
+            pix_key: null,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    await expect(repository.findOwn('user-1')).resolves.toMatchObject({
+      email_send_status: {
+        state: 'sent',
+        last_sent_at: '2026-11-21T15:30:00.000Z',
+      },
+    });
+  });
+
+  it('devolve null quando não há cadastro', async () => {
+    query.mockResolvedValueOnce({ rows: [] });
+
+    await expect(repository.findOwn('user-1')).resolves.toBeNull();
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('lista email_sends por sent_at decrescente sem gravar', async () => {
+    query
+      .mockResolvedValueOnce({ rows: [{ id: 'reg-1' }] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: '22222222-3333-4444-8555-666666666662',
+            sent_at: new Date('2026-11-21T15:30:00.000Z'),
+            recipient: 'equipe@zello.example',
+          },
+          {
+            id: '22222222-3333-4444-8555-666666666661',
+            sent_at: new Date('2026-11-20T10:00:00.000Z'),
+            recipient: 'equipe@zello.example',
+          },
+        ],
+      });
+
+    await expect(repository.findOwnEmailSends('user-1')).resolves.toEqual({
+      email_sends: [
+        {
+          id: '22222222-3333-4444-8555-666666666662',
+          sent_at: '2026-11-21T15:30:00.000Z',
+          recipient: 'equipe@zello.example',
+        },
+        {
+          id: '22222222-3333-4444-8555-666666666661',
+          sent_at: '2026-11-20T10:00:00.000Z',
+          recipient: 'equipe@zello.example',
+        },
+      ],
+    });
+    expect(query.mock.calls[0]).toEqual([
+      expect.stringMatching(
+        /SELECT registrations\.id\s+FROM registrations\s+WHERE registrations\.user_id = \$1/,
+      ),
+      ['user-1'],
+    ]);
+    expect(query.mock.calls[1]?.[0] as string).toMatch(
+      /ORDER BY email_sends\.sent_at DESC/,
+    );
+    expect(query.mock.calls[1]?.[0] as string).not.toMatch(
+      /\b(INSERT|UPDATE|DELETE)\b/i,
+    );
+    expect(query.mock.calls[1]?.[1]).toEqual(['reg-1']);
+  });
+
+  it('devolve lista vazia quando há cadastro sem envios', async () => {
+    query
+      .mockResolvedValueOnce({ rows: [{ id: 'reg-1' }] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    await expect(repository.findOwnEmailSends('user-1')).resolves.toEqual({
+      email_sends: [],
+    });
+  });
+
+  it('devolve null no histórico quando não há cadastro', async () => {
+    query.mockResolvedValueOnce({ rows: [] });
+
+    await expect(repository.findOwnEmailSends('user-1')).resolves.toBeNull();
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it('lê metadados do arquivo do dono com checagem de vínculo', async () => {
+    query.mockResolvedValue({
+      rows: [
+        {
+          id: '11111111-2222-4333-8444-555555555552',
+          storage_key: 'chave-no-disco',
+          mime_type: 'application/pdf',
+          size_bytes: '184320',
+          original_filename: 'cartao-cnpj.pdf',
+        },
+      ],
+    });
+
+    await expect(
+      repository.findOwnFile(
+        'user-1',
+        '11111111-2222-4333-8444-555555555552',
+      ),
+    ).resolves.toEqual({
+      id: '11111111-2222-4333-8444-555555555552',
+      storageKey: 'chave-no-disco',
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /photo_file_id = files\.id[\s\S]*file_id = files\.id[\s\S]*user_id = \$2/,
+      ),
+      ['11111111-2222-4333-8444-555555555552', 'user-1'],
+    );
+    expect(query.mock.calls[0]?.[0] as string).not.toMatch(
+      /\b(INSERT|UPDATE|DELETE)\b/i,
+    );
+  });
+
+  it('devolve null para arquivo alheio ou inexistente', async () => {
+    query.mockResolvedValue({ rows: [] });
+
+    await expect(
+      repository.findOwnFile(
+        'user-1',
+        'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      ),
+    ).resolves.toBeNull();
+  });
+
   it('fecha o pool ao destruir o módulo', async () => {
     query.mockResolvedValue({ rows: [{ has_registration: false }] });
 
@@ -81,30 +364,109 @@ describe('RegistrationRepository', () => {
 });
 
 describe('RegistrationService', () => {
-  const hasRegistration = vi.fn<(userId: string) => Promise<boolean>>();
+  const findOwn = vi.fn<(userId: string) => Promise<unknown>>();
+  const findOwnEmailSends = vi.fn<(userId: string) => Promise<unknown>>();
+  const findOwnFile =
+    vi.fn<(userId: string, fileId: string) => Promise<unknown>>();
+  const read = vi.fn<(storageKey: string) => Promise<Buffer>>();
   const service = new RegistrationService(
-    { hasRegistration } as unknown as RegistrationRepository,
-    {} as FileStore,
+    { findOwn, findOwnEmailSends, findOwnFile } as unknown as RegistrationRepository,
+    { read } as unknown as FileStore,
     {} as RegistrationWriter,
   );
 
   beforeEach(() => {
-    hasRegistration.mockReset();
+    findOwn.mockReset();
+    findOwnEmailSends.mockReset();
+    findOwnFile.mockReset();
+    read.mockReset();
   });
 
   it('responde cadastro ausente sem devolver o objeto', async () => {
-    hasRegistration.mockResolvedValue(false);
+    findOwn.mockResolvedValue(null);
 
     await expect(service.readOwn('user-1')).rejects.toEqual(
       new ResourceNotFoundException('Cadastro não encontrado.'),
     );
-    expect(hasRegistration).toHaveBeenCalledWith('user-1');
+    expect(findOwn).toHaveBeenCalledWith('user-1');
   });
 
-  it('não serializa o cadastro quando a linha existe', async () => {
-    hasRegistration.mockResolvedValue(true);
+  it('serializa o cadastro quando a linha existe', async () => {
+    const view = {
+      id: 'reg-1',
+      email_send_status: { state: 'not_sent', last_sent_at: null },
+    };
+    findOwn.mockResolvedValue(view);
 
-    await expect(service.readOwn('user-1')).resolves.toBeUndefined();
+    await expect(service.readOwn('user-1')).resolves.toBe(view);
+  });
+
+  it('cenário 11: histórico sem cadastro responde 404', async () => {
+    findOwnEmailSends.mockResolvedValue(null);
+
+    await expect(service.listOwnEmailSends('user-1')).rejects.toEqual(
+      new ResourceNotFoundException('Cadastro não encontrado.'),
+    );
+    expect(findOwnEmailSends).toHaveBeenCalledWith('user-1');
+  });
+
+  it('cenário 4: devolve o histórico ordenado do cadastro', async () => {
+    const view = {
+      email_sends: [
+        {
+          id: '22222222-3333-4444-8555-666666666662',
+          sent_at: '2026-11-21T15:30:00.000Z',
+          recipient: 'equipe@zello.example',
+        },
+        {
+          id: '22222222-3333-4444-8555-666666666661',
+          sent_at: '2026-11-20T10:00:00.000Z',
+          recipient: 'equipe@zello.example',
+        },
+      ],
+    };
+    findOwnEmailSends.mockResolvedValue(view);
+
+    await expect(service.listOwnEmailSends('user-1')).resolves.toBe(view);
+  });
+
+  it('cenário 5: lê o binário do próprio arquivo sem storage_key', async () => {
+    const bytes = Buffer.alloc(184320, 7);
+    findOwnFile.mockResolvedValue({
+      id: '11111111-2222-4333-8444-555555555552',
+      storageKey: 'chave-no-disco',
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    read.mockResolvedValue(bytes);
+
+    const download = await service.readOwnFile(
+      'user-1',
+      '11111111-2222-4333-8444-555555555552',
+    );
+
+    expect(download).toEqual({
+      content: bytes,
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    expect(JSON.stringify(download)).not.toMatch(/storage_key|storageKey/);
+    expect(findOwnFile).toHaveBeenCalledWith(
+      'user-1',
+      '11111111-2222-4333-8444-555555555552',
+    );
+    expect(read).toHaveBeenCalledWith('chave-no-disco');
+  });
+
+  it('cenário 6: arquivo alheio ou inexistente responde 404 unificado', async () => {
+    findOwnFile.mockResolvedValue(null);
+
+    await expect(
+      service.readOwnFile('user-1', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'),
+    ).rejects.toEqual(new ResourceNotFoundException('Arquivo não encontrado.'));
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
@@ -211,6 +573,9 @@ describe('FileStore', () => {
       stored?.storageKey ?? '',
     );
     await expect(readFile(absolute)).resolves.toEqual(Buffer.from('foto'));
+    await expect(store.read(stored?.storageKey ?? '')).resolves.toEqual(
+      Buffer.from('foto'),
+    );
 
     await store.discard(saved);
 
