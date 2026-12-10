@@ -1,7 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { LoginForm } from "../login-form";
 import { loginSessionFromStored, readStoredLoginRaw } from "../login-session";
 
@@ -13,6 +19,78 @@ const CHECKLIST = [
   "documento de identidade do representante legal",
   "comprovante bancário",
 ] as const;
+const STATUS_NOT_SENT = "Cadastro ainda não enviado";
+const HISTORY_EMPTY = "Nenhum envio realizado.";
+
+const DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  cnpj_card: "Cartão CNPJ",
+  company_address_proof: "Comprovante de endereço da empresa",
+  legal_rep_id: "Documento de identidade do representante legal",
+  bank_proof: "Comprovante bancário",
+};
+
+type FileView = {
+  id: string;
+  mime_type: string;
+  size_bytes: number;
+  original_filename: string;
+  download_path: string;
+  created_at: string;
+};
+
+type RegistrationView = {
+  id: string;
+  truth_declared_at: string;
+  created_at: string;
+  updated_at: string;
+  email_send_status: {
+    state: "not_sent" | "sent";
+    last_sent_at: string | null;
+  };
+  company: {
+    cnpj: string;
+    legal_name: string;
+    trade_name: string | null;
+    opening_date: string;
+    email: string;
+    phone: string;
+    website: string | null;
+  };
+  address: {
+    postal_code: string;
+    street: string;
+    neighborhood: string;
+    city: string;
+    uf: string;
+    complement: string | null;
+  };
+  legal_representative: {
+    full_name: string;
+    cpf: string;
+    rg: string;
+    birth_date: string;
+    role: string;
+    photo: FileView;
+  };
+  bank_account: {
+    bank_name: string;
+    agency: string;
+    account_number: string;
+    account_type: string;
+    pix_key_type: string | null;
+    pix_key: string | null;
+  };
+  documents: Array<{
+    document_type: string;
+    file: FileView;
+  }>;
+};
+
+type EmailSendView = {
+  id: string;
+  sent_at: string;
+  recipient: string;
+};
 
 export default function HomePage() {
   const raw = useSyncExternalStore(
@@ -31,7 +109,12 @@ export default function HomePage() {
   }
 
   if (session.has_registration) {
-    return <RegisteredHome />;
+    return (
+      <RegisteredHome
+        token={session.token}
+        onUnauthenticated={showLogin}
+      />
+    );
   }
 
   return (
@@ -42,13 +125,253 @@ export default function HomePage() {
   );
 }
 
-function RegisteredHome() {
+function RegisteredHome({
+  token,
+  onUnauthenticated,
+}: {
+  token: string;
+  onUnauthenticated: () => void;
+}) {
+  const [registration, setRegistration] = useState<RegistrationView | null>(null);
+  const [emailSends, setEmailSends] = useState<EmailSendView[] | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    void loadRegisteredHome(token, controller.signal).then((outcome) => {
+      if (!active) {
+        return;
+      }
+      if (outcome.status === "unauthenticated") {
+        onUnauthenticated();
+        return;
+      }
+      if (outcome.status === "ok") {
+        setRegistration(outcome.registration);
+        setEmailSends(outcome.emailSends);
+      }
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [onUnauthenticated, token]);
+
+  if (registration === null || emailSends === null) {
+    return (
+      <main>
+        <div className="container-page py-16" />
+      </main>
+    );
+  }
+
+  const statusText =
+    registration.email_send_status.state === "not_sent" ||
+    registration.email_send_status.last_sent_at === null
+      ? STATUS_NOT_SENT
+      : `Enviado em ${registration.email_send_status.last_sent_at}`;
+
   return (
     <main>
-      <div className="container-page py-16">
+      <div className="container-page flex flex-col gap-4 py-16">
         <h1 className="text-login-title text-text-strong">Home com cadastro</h1>
+
+        <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
+          <h2 className="text-card-title text-text-strong">Status de envio</h2>
+          <p className="text-input text-text">{statusText}</p>
+        </section>
+
+        <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
+          <h2 className="text-card-title text-text-strong">Histórico de envios</h2>
+          {emailSends.length === 0 ? (
+            <p className="text-input text-text">{HISTORY_EMPTY}</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {emailSends.map((send) => (
+                <li key={send.id} className="text-input text-text">
+                  <span className="text-text-muted">Enviado em </span>
+                  {send.sent_at}
+                  <span className="text-text-muted"> para </span>
+                  {send.recipient}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <HomeSection title="Empresa">
+          <HomeLine label="CNPJ" value={registration.company.cnpj} />
+          <HomeLine label="Razão social" value={registration.company.legal_name} />
+          <HomeLine
+            label="Nome fantasia"
+            value={registration.company.trade_name ?? ""}
+          />
+          <HomeLine
+            label="Data de abertura"
+            value={registration.company.opening_date}
+          />
+          <HomeLine label="E-mail" value={registration.company.email} />
+          <HomeLine label="Telefone" value={registration.company.phone} />
+          <HomeLine label="Site" value={registration.company.website ?? ""} />
+        </HomeSection>
+
+        <HomeSection title="Endereço">
+          <HomeLine label="CEP" value={registration.address.postal_code} />
+          <HomeLine label="Logradouro" value={registration.address.street} />
+          <HomeLine label="Bairro" value={registration.address.neighborhood} />
+          <HomeLine label="Cidade" value={registration.address.city} />
+          <HomeLine label="UF" value={registration.address.uf} />
+          <HomeLine
+            label="Complemento"
+            value={registration.address.complement ?? ""}
+          />
+        </HomeSection>
+
+        <HomeSection title="Representante">
+          <HomeLine
+            label="Nome completo"
+            value={registration.legal_representative.full_name}
+          />
+          <HomeLine label="CPF" value={registration.legal_representative.cpf} />
+          <HomeLine label="RG" value={registration.legal_representative.rg} />
+          <HomeLine
+            label="Data de nascimento"
+            value={registration.legal_representative.birth_date}
+          />
+          <HomeLine label="Cargo" value={registration.legal_representative.role} />
+          <FileDownload
+            label="Foto"
+            file={registration.legal_representative.photo}
+            token={token}
+            onUnauthenticated={onUnauthenticated}
+          />
+        </HomeSection>
+
+        <HomeSection title="Banco">
+          <HomeLine label="Banco" value={registration.bank_account.bank_name} />
+          <HomeLine label="Agência" value={registration.bank_account.agency} />
+          <HomeLine
+            label="Conta com dígito"
+            value={registration.bank_account.account_number}
+          />
+          <HomeLine
+            label="Tipo de conta"
+            value={registration.bank_account.account_type}
+          />
+          <HomeLine
+            label="Tipo de chave PIX"
+            value={registration.bank_account.pix_key_type ?? ""}
+          />
+          <HomeLine
+            label="Chave PIX"
+            value={registration.bank_account.pix_key ?? ""}
+          />
+        </HomeSection>
+
+        <HomeSection title="Documentos">
+          {registration.documents.map((document) => (
+            <FileDownload
+              key={document.document_type}
+              label={
+                DOCUMENT_TYPE_LABELS[document.document_type] ??
+                document.document_type
+              }
+              file={document.file}
+              token={token}
+              onUnauthenticated={onUnauthenticated}
+            />
+          ))}
+        </HomeSection>
       </div>
     </main>
+  );
+}
+
+function HomeSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
+      <h2 className="text-card-title text-text-strong">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function HomeLine({ label, value }: { label: string; value: string }) {
+  return (
+    <p className="text-input text-text">
+      <span className="text-text-muted">{label}: </span>
+      {value}
+    </p>
+  );
+}
+
+function FileDownload({
+  label,
+  file,
+  token,
+  onUnauthenticated,
+}: {
+  label: string;
+  file: FileView;
+  token: string;
+  onUnauthenticated: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  async function download() {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(file.download_path, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        onUnauthenticated();
+        return;
+      }
+      if (!response.ok) {
+        return;
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = file.original_filename;
+      anchor.click();
+      URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      if (error instanceof TypeError) {
+        return;
+      }
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <p className="text-input text-text">
+      <span className="text-text-muted">{label}: </span>
+      <button
+        type="button"
+        onClick={() => {
+          void download();
+        }}
+        disabled={busy}
+        className="text-info underline"
+      >
+        {file.original_filename}
+      </button>
+    </p>
   );
 }
 
@@ -123,6 +446,65 @@ function EmptyHome({
   );
 }
 
+type LoadOutcome =
+  | { status: "unauthenticated" }
+  | { status: "unavailable" }
+  | {
+      status: "ok";
+      registration: RegistrationView;
+      emailSends: EmailSendView[];
+    };
+
+async function loadRegisteredHome(
+  token: string,
+  signal: AbortSignal,
+): Promise<LoadOutcome> {
+  try {
+    const [registrationResponse, emailSendsResponse] = await Promise.all([
+      fetch("/v1/registrations/me", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal,
+      }),
+      fetch("/v1/registrations/me/email-sends", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal,
+      }),
+    ]);
+
+    if (
+      registrationResponse.status === 401 ||
+      emailSendsResponse.status === 401
+    ) {
+      return { status: "unauthenticated" };
+    }
+
+    if (!registrationResponse.ok || !emailSendsResponse.ok) {
+      return { status: "unavailable" };
+    }
+
+    const registrationBody: unknown = await registrationResponse.json();
+    const emailSendsBody: unknown = await emailSendsResponse.json();
+    const registration = asRegistrationView(registrationBody);
+    const emailSends = asEmailSends(emailSendsBody);
+    if (registration === null || emailSends === null) {
+      return { status: "unavailable" };
+    }
+
+    return {
+      status: "ok",
+      registration,
+      emailSends,
+    };
+  } catch (error) {
+    if (isAbortError(error) || error instanceof TypeError) {
+      return { status: "unavailable" };
+    }
+    throw error;
+  }
+}
+
 async function lookupRegistration(
   token: string,
   signal: AbortSignal,
@@ -146,6 +528,34 @@ async function lookupRegistration(
     }
     throw error;
   }
+}
+
+function asRegistrationView(value: unknown): RegistrationView | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  if (
+    !("company" in value) ||
+    !("address" in value) ||
+    !("legal_representative" in value) ||
+    !("bank_account" in value) ||
+    !("documents" in value) ||
+    !("email_send_status" in value)
+  ) {
+    return null;
+  }
+  return value as RegistrationView;
+}
+
+function asEmailSends(value: unknown): EmailSendView[] | null {
+  if (typeof value !== "object" || value === null || !("email_sends" in value)) {
+    return null;
+  }
+  const { email_sends } = value;
+  if (!Array.isArray(email_sends)) {
+    return null;
+  }
+  return email_sends as EmailSendView[];
 }
 
 function isAbortError(error: unknown): boolean {
