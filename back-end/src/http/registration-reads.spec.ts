@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../app.module.js';
+import { FileStore } from '../registration/file-store.js';
 import { RegistrationRepository } from '../registration/registration.repository.js';
 import {
   clearIssuedSessions,
@@ -17,22 +18,32 @@ const AVENIDA_PAULISTA = {
   uf: 'SP',
 };
 
+const OWN_FILE_ID = '11111111-2222-4333-8444-555555555552';
+const FOREIGN_FILE_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
 describe('leituras de cadastro e CEP', () => {
   let app: INestApplication<App>;
   const hasRegistration = vi.fn<(userId: string) => Promise<boolean>>();
   const findOwn = vi.fn<(userId: string) => Promise<unknown>>();
   const findOwnEmailSends = vi.fn<(userId: string) => Promise<unknown>>();
+  const findOwnFile =
+    vi.fn<(userId: string, fileId: string) => Promise<unknown>>();
+  const read = vi.fn<(storageKey: string) => Promise<Buffer>>();
 
   beforeEach(async () => {
     clearIssuedSessions();
     hasRegistration.mockReset();
     findOwn.mockReset();
     findOwnEmailSends.mockReset();
+    findOwnFile.mockReset();
+    read.mockReset();
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     })
       .overrideProvider(RegistrationRepository)
-      .useValue({ hasRegistration, findOwn, findOwnEmailSends })
+      .useValue({ hasRegistration, findOwn, findOwnEmailSends, findOwnFile })
+      .overrideProvider(FileStore)
+      .useValue({ read, saveAll: vi.fn(), discard: vi.fn() })
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -174,6 +185,92 @@ describe('leituras de cadastro e CEP', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ email_sends: [] });
+  });
+
+  it('cenário 5: GET /v1/files/{id} devolve o binário do dono', async () => {
+    const bytes = Buffer.alloc(184320, 9);
+    findOwnFile.mockResolvedValue({
+      id: OWN_FILE_ID,
+      storageKey: 'chave-no-disco',
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    read.mockResolvedValue(bytes);
+
+    const response = await request(app.getHttpServer())
+      .get(`/v1/files/${OWN_FILE_ID}`)
+      .set('Authorization', bearer())
+      .buffer(true)
+      .parse((res, callback) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        res.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toMatch(/^application\/pdf/);
+    expect(response.headers['content-disposition']).toBe(
+      'attachment; filename="cartao-cnpj.pdf"',
+    );
+    expect(response.headers['content-length']).toBe('184320');
+    expect(Buffer.isBuffer(response.body)).toBe(true);
+    expect(response.body).toEqual(bytes);
+    expect(JSON.stringify(response.headers)).not.toMatch(/storage_key/);
+    expect(findOwnFile).toHaveBeenCalledWith('user-1', OWN_FILE_ID);
+    expect(read).toHaveBeenCalledWith('chave-no-disco');
+  });
+
+  it('cenário 6: arquivo alheio ou inexistente responde o mesmo 404', async () => {
+    findOwnFile.mockResolvedValue(null);
+
+    const foreign = await request(app.getHttpServer())
+      .get(`/v1/files/${FOREIGN_FILE_ID}`)
+      .set('Authorization', bearer());
+    const missing = await request(app.getHttpServer())
+      .get('/v1/files/11111111-2222-4333-8444-555555555599')
+      .set('Authorization', bearer());
+
+    for (const response of [foreign, missing]) {
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({
+        error: {
+          code: 'not_found',
+          message: 'Arquivo não encontrado.',
+        },
+      });
+      expect(response.body.error).not.toHaveProperty('fields');
+      expect(Buffer.isBuffer(response.body)).toBe(false);
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('cenário 13: GET do arquivo sem sessão ou com id inválido', async () => {
+    const missing = await request(app.getHttpServer()).get(
+      `/v1/files/${OWN_FILE_ID}`,
+    );
+    const invalid = await request(app.getHttpServer())
+      .get(`/v1/files/${OWN_FILE_ID}`)
+      .set('Authorization', 'Bearer invalido');
+    const badId = await request(app.getHttpServer())
+      .get('/v1/files/nao-e-uuid')
+      .set('Authorization', bearer());
+
+    for (const response of [missing, invalid]) {
+      expect(response.status).toBe(401);
+      expect(response.body).toEqual({
+        error: {
+          code: 'unauthenticated',
+          message: 'Sessão ausente ou expirada.',
+        },
+      });
+      expect(response.body.error).not.toHaveProperty('fields');
+    }
+    expect(badId.status).toBe(400);
+    expect(badId.body.error.code).toBe('validation_error');
+    expect(badId.body.error.message).toBe('Há campos inválidos.');
+    expect(findOwnFile).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('cenário 23: GET do CEP 01310100 responde os cinco campos', async () => {

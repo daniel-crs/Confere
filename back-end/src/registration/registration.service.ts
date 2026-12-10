@@ -19,9 +19,17 @@ import {
 import { RegistrationWriter } from './registration.writer.js';
 
 const REGISTRATION_NOT_FOUND = 'Cadastro não encontrado.';
+const FILE_NOT_FOUND = 'Arquivo não encontrado.';
 const CNPJ_UNIQUE = 'company_profiles_cnpj_key';
 const CPF_UNIQUE = 'legal_representatives_cpf_key';
 const USER_UNIQUE = 'registrations_user_id_key';
+
+export type OwnedFileDownload = {
+  content: Buffer;
+  mimeType: string;
+  originalFilename: string;
+  sizeBytes: number;
+};
 
 @Injectable()
 export class RegistrationService {
@@ -45,6 +53,27 @@ export class RegistrationService {
       throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
     }
     return emailSends;
+  }
+
+  async readOwnFile(
+    userId: string,
+    fileId: string,
+  ): Promise<OwnedFileDownload> {
+    const owned = await this.registrations.findOwnFile(userId, fileId);
+    if (!owned) {
+      throw new ResourceNotFoundException(FILE_NOT_FOUND);
+    }
+    try {
+      const content = await this.files.read(owned.storageKey);
+      return {
+        content,
+        mimeType: owned.mimeType,
+        originalFilename: owned.originalFilename,
+        sizeBytes: owned.sizeBytes,
+      };
+    } catch {
+      throw new ResourceNotFoundException(FILE_NOT_FOUND);
+    }
   }
 
   async create(

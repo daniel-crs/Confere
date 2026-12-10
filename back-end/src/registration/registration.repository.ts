@@ -124,6 +124,35 @@ const FIND_OWN_EMAIL_SENDS_SQL = `
   ORDER BY email_sends.sent_at DESC
 `;
 
+const FIND_OWN_FILE_SQL = `
+  SELECT
+    files.id,
+    files.storage_key,
+    files.mime_type,
+    files.size_bytes,
+    files.original_filename
+  FROM files
+  WHERE files.id = $1
+    AND (
+      EXISTS (
+        SELECT 1
+        FROM legal_representatives
+        INNER JOIN registrations
+          ON registrations.id = legal_representatives.registration_id
+        WHERE legal_representatives.photo_file_id = files.id
+          AND registrations.user_id = $2
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM registration_documents
+        INNER JOIN registrations
+          ON registrations.id = registration_documents.registration_id
+        WHERE registration_documents.file_id = files.id
+          AND registrations.user_id = $2
+      )
+    )
+`;
+
 const INSERT_FILES_SQL = `
   INSERT INTO files (
     storage_key,
@@ -313,6 +342,14 @@ type OwnEmailSendRow = {
   recipient: string;
 };
 
+type OwnFileRow = {
+  id: string;
+  storage_key: string;
+  mime_type: string;
+  size_bytes: string | number;
+  original_filename: string;
+};
+
 export type TakenIdentifiers = {
   cnpj: boolean;
   cpf: boolean;
@@ -355,6 +392,14 @@ export type EmailSendView = {
 
 export type EmailSendsView = {
   email_sends: EmailSendView[];
+};
+
+export type OwnedStoredFile = {
+  id: string;
+  storageKey: string;
+  mimeType: string;
+  originalFilename: string;
+  sizeBytes: number;
 };
 
 export type RegistrationView = {
@@ -431,6 +476,27 @@ export class RegistrationRepository implements OnModuleDestroy {
     ]);
     return {
       email_sends: sends.rows.map(toEmailSendView),
+    };
+  }
+
+  async findOwnFile(
+    userId: string,
+    fileId: string,
+  ): Promise<OwnedStoredFile | null> {
+    const result = await this.connection().query<OwnFileRow>(FIND_OWN_FILE_SQL, [
+      fileId,
+      userId,
+    ]);
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    return {
+      id: row.id,
+      storageKey: row.storage_key,
+      mimeType: row.mime_type,
+      originalFilename: row.original_filename,
+      sizeBytes: Number(row.size_bytes),
     };
   }
 

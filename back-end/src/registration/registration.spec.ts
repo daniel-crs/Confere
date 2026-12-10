@@ -306,6 +306,53 @@ describe('RegistrationRepository', () => {
     expect(query).toHaveBeenCalledOnce();
   });
 
+  it('lê metadados do arquivo do dono com checagem de vínculo', async () => {
+    query.mockResolvedValue({
+      rows: [
+        {
+          id: '11111111-2222-4333-8444-555555555552',
+          storage_key: 'chave-no-disco',
+          mime_type: 'application/pdf',
+          size_bytes: '184320',
+          original_filename: 'cartao-cnpj.pdf',
+        },
+      ],
+    });
+
+    await expect(
+      repository.findOwnFile(
+        'user-1',
+        '11111111-2222-4333-8444-555555555552',
+      ),
+    ).resolves.toEqual({
+      id: '11111111-2222-4333-8444-555555555552',
+      storageKey: 'chave-no-disco',
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /photo_file_id = files\.id[\s\S]*file_id = files\.id[\s\S]*user_id = \$2/,
+      ),
+      ['11111111-2222-4333-8444-555555555552', 'user-1'],
+    );
+    expect(query.mock.calls[0]?.[0] as string).not.toMatch(
+      /\b(INSERT|UPDATE|DELETE)\b/i,
+    );
+  });
+
+  it('devolve null para arquivo alheio ou inexistente', async () => {
+    query.mockResolvedValue({ rows: [] });
+
+    await expect(
+      repository.findOwnFile(
+        'user-1',
+        'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      ),
+    ).resolves.toBeNull();
+  });
+
   it('fecha o pool ao destruir o módulo', async () => {
     query.mockResolvedValue({ rows: [{ has_registration: false }] });
 
@@ -319,15 +366,20 @@ describe('RegistrationRepository', () => {
 describe('RegistrationService', () => {
   const findOwn = vi.fn<(userId: string) => Promise<unknown>>();
   const findOwnEmailSends = vi.fn<(userId: string) => Promise<unknown>>();
+  const findOwnFile =
+    vi.fn<(userId: string, fileId: string) => Promise<unknown>>();
+  const read = vi.fn<(storageKey: string) => Promise<Buffer>>();
   const service = new RegistrationService(
-    { findOwn, findOwnEmailSends } as unknown as RegistrationRepository,
-    {} as FileStore,
+    { findOwn, findOwnEmailSends, findOwnFile } as unknown as RegistrationRepository,
+    { read } as unknown as FileStore,
     {} as RegistrationWriter,
   );
 
   beforeEach(() => {
     findOwn.mockReset();
     findOwnEmailSends.mockReset();
+    findOwnFile.mockReset();
+    read.mockReset();
   });
 
   it('responde cadastro ausente sem devolver o objeto', async () => {
@@ -376,6 +428,45 @@ describe('RegistrationService', () => {
     findOwnEmailSends.mockResolvedValue(view);
 
     await expect(service.listOwnEmailSends('user-1')).resolves.toBe(view);
+  });
+
+  it('cenário 5: lê o binário do próprio arquivo sem storage_key', async () => {
+    const bytes = Buffer.alloc(184320, 7);
+    findOwnFile.mockResolvedValue({
+      id: '11111111-2222-4333-8444-555555555552',
+      storageKey: 'chave-no-disco',
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    read.mockResolvedValue(bytes);
+
+    const download = await service.readOwnFile(
+      'user-1',
+      '11111111-2222-4333-8444-555555555552',
+    );
+
+    expect(download).toEqual({
+      content: bytes,
+      mimeType: 'application/pdf',
+      originalFilename: 'cartao-cnpj.pdf',
+      sizeBytes: 184320,
+    });
+    expect(JSON.stringify(download)).not.toMatch(/storage_key|storageKey/);
+    expect(findOwnFile).toHaveBeenCalledWith(
+      'user-1',
+      '11111111-2222-4333-8444-555555555552',
+    );
+    expect(read).toHaveBeenCalledWith('chave-no-disco');
+  });
+
+  it('cenário 6: arquivo alheio ou inexistente responde 404 unificado', async () => {
+    findOwnFile.mockResolvedValue(null);
+
+    await expect(
+      service.readOwnFile('user-1', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'),
+    ).rejects.toEqual(new ResourceNotFoundException('Arquivo não encontrado.'));
+    expect(read).not.toHaveBeenCalled();
   });
 });
 
@@ -482,6 +573,9 @@ describe('FileStore', () => {
       stored?.storageKey ?? '',
     );
     await expect(readFile(absolute)).resolves.toEqual(Buffer.from('foto'));
+    await expect(store.read(stored?.storageKey ?? '')).resolves.toEqual(
+      Buffer.from('foto'),
+    );
 
     await store.discard(saved);
 

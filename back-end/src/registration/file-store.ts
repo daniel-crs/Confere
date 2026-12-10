@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
@@ -28,6 +28,10 @@ export class FileStore {
       await this.discard(saved);
       throw error;
     }
+  }
+
+  async read(storageKey: string): Promise<Buffer> {
+    return readFile(path.join(this.directory, storageKey));
   }
 
   async discard(saved: readonly SavedFile[]): Promise<void> {

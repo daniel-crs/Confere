@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { FilesController } from '../files/files.controller.js';
 import { SessionGuard } from '../session/session.guard.js';
 import { FileStore } from './file-store.js';
 import { RegistrationExistsGuard } from './registration-exists.guard.js';
@@ -11,7 +12,7 @@ import {
 } from './registration.writer.js';
 
 @Module({
-  controllers: [RegistrationController],
+  controllers: [RegistrationController, FilesController],
   providers: [
     RegistrationService,
     RegistrationRepository,
