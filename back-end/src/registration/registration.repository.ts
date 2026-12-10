@@ -32,6 +32,98 @@ const TAKEN_IDENTIFIERS_SQL = `
     ) AS cpf_taken
 `;
 
+const FIND_OWN_REGISTRATION_SQL = `
+  SELECT
+    registrations.id,
+    registrations.truth_declared_at,
+    registrations.created_at,
+    registrations.updated_at,
+    (
+      SELECT MAX(email_sends.sent_at)
+      FROM email_sends
+      WHERE email_sends.registration_id = registrations.id
+    ) AS last_sent_at,
+    company_profiles.cnpj,
+    company_profiles.legal_name,
+    company_profiles.trade_name,
+    to_char(company_profiles.opening_date, 'YYYY-MM-DD') AS opening_date,
+    company_profiles.email AS company_email,
+    company_profiles.phone,
+    company_profiles.website,
+    company_addresses.postal_code,
+    company_addresses.street,
+    company_addresses.neighborhood,
+    company_addresses.city,
+    company_addresses.uf,
+    company_addresses.complement,
+    legal_representatives.full_name,
+    legal_representatives.cpf,
+    legal_representatives.rg,
+    to_char(legal_representatives.birth_date, 'YYYY-MM-DD') AS birth_date,
+    legal_representatives.role,
+    photo.id AS photo_id,
+    photo.mime_type AS photo_mime_type,
+    photo.size_bytes AS photo_size_bytes,
+    photo.original_filename AS photo_original_filename,
+    photo.created_at AS photo_created_at,
+    bank_accounts.bank_name,
+    bank_accounts.agency,
+    bank_accounts.account_number,
+    bank_accounts.account_type,
+    bank_accounts.pix_key_type,
+    bank_accounts.pix_key
+  FROM registrations
+  INNER JOIN company_profiles
+    ON company_profiles.registration_id = registrations.id
+  INNER JOIN company_addresses
+    ON company_addresses.registration_id = registrations.id
+  INNER JOIN legal_representatives
+    ON legal_representatives.registration_id = registrations.id
+  INNER JOIN files AS photo
+    ON photo.id = legal_representatives.photo_file_id
+  INNER JOIN bank_accounts
+    ON bank_accounts.registration_id = registrations.id
+  WHERE registrations.user_id = $1
+`;
+
+const FIND_OWN_DOCUMENTS_SQL = `
+  SELECT
+    registration_documents.document_type,
+    files.id AS file_id,
+    files.mime_type,
+    files.size_bytes,
+    files.original_filename,
+    files.created_at
+  FROM registration_documents
+  INNER JOIN files
+    ON files.id = registration_documents.file_id
+  INNER JOIN registrations
+    ON registrations.id = registration_documents.registration_id
+  WHERE registrations.user_id = $1
+  ORDER BY CASE registration_documents.document_type
+    WHEN 'cnpj_card' THEN 1
+    WHEN 'company_address_proof' THEN 2
+    WHEN 'legal_rep_id' THEN 3
+    WHEN 'bank_proof' THEN 4
+  END
+`;
+
+const FIND_OWN_REGISTRATION_ID_SQL = `
+  SELECT registrations.id
+  FROM registrations
+  WHERE registrations.user_id = $1
+`;
+
+const FIND_OWN_EMAIL_SENDS_SQL = `
+  SELECT
+    email_sends.id,
+    email_sends.sent_at,
+    email_sends.recipient
+  FROM email_sends
+  WHERE email_sends.registration_id = $1
+  ORDER BY email_sends.sent_at DESC
+`;
+
 const INSERT_FILES_SQL = `
   INSERT INTO files (
     storage_key,
@@ -165,6 +257,62 @@ type RegistrationRow = {
   updated_at: Date | string;
 };
 
+type OwnRegistrationRow = {
+  id: string;
+  truth_declared_at: Date | string;
+  created_at: Date | string;
+  updated_at: Date | string;
+  last_sent_at: Date | string | null;
+  cnpj: string;
+  legal_name: string;
+  trade_name: string | null;
+  opening_date: string;
+  company_email: string;
+  phone: string;
+  website: string | null;
+  postal_code: string;
+  street: string;
+  neighborhood: string;
+  city: string;
+  uf: string;
+  complement: string | null;
+  full_name: string;
+  cpf: string;
+  rg: string;
+  birth_date: string;
+  role: string;
+  photo_id: string;
+  photo_mime_type: string;
+  photo_size_bytes: string | number;
+  photo_original_filename: string;
+  photo_created_at: Date | string;
+  bank_name: string;
+  agency: string;
+  account_number: string;
+  account_type: AccountType;
+  pix_key_type: PixKeyType | null;
+  pix_key: string | null;
+};
+
+type OwnDocumentRow = {
+  document_type: (typeof DOCUMENT_TYPES)[number];
+  file_id: string;
+  mime_type: string;
+  size_bytes: string | number;
+  original_filename: string;
+  created_at: Date | string;
+};
+
+type OwnRegistrationIdRow = {
+  id: string;
+};
+
+type OwnEmailSendRow = {
+  id: string;
+  sent_at: Date | string;
+  recipient: string;
+};
+
 export type TakenIdentifiers = {
   cnpj: boolean;
   cpf: boolean;
@@ -199,14 +347,24 @@ export type FileView = {
   created_at: string;
 };
 
+export type EmailSendView = {
+  id: string;
+  sent_at: string;
+  recipient: string;
+};
+
+export type EmailSendsView = {
+  email_sends: EmailSendView[];
+};
+
 export type RegistrationView = {
   id: string;
   truth_declared_at: string;
   created_at: string;
   updated_at: string;
   email_send_status: {
-    state: 'not_sent';
-    last_sent_at: null;
+    state: 'not_sent' | 'sent';
+    last_sent_at: string | null;
   };
   company: RegistrationInput['company'];
   address: RegistrationInput['address'];
@@ -240,6 +398,40 @@ export class RegistrationRepository implements OnModuleDestroy {
       [userId],
     );
     return result.rows[0]?.has_registration === true;
+  }
+
+  async findOwn(userId: string): Promise<RegistrationView | null> {
+    const pool = this.connection();
+    const registration = await pool.query<OwnRegistrationRow>(
+      FIND_OWN_REGISTRATION_SQL,
+      [userId],
+    );
+    const row = registration.rows[0];
+    if (!row) {
+      return null;
+    }
+    const documents = await pool.query<OwnDocumentRow>(FIND_OWN_DOCUMENTS_SQL, [
+      userId,
+    ]);
+    return toOwnRegistrationView(row, documents.rows);
+  }
+
+  async findOwnEmailSends(userId: string): Promise<EmailSendsView | null> {
+    const pool = this.connection();
+    const registration = await pool.query<OwnRegistrationIdRow>(
+      FIND_OWN_REGISTRATION_ID_SQL,
+      [userId],
+    );
+    const registrationId = registration.rows[0]?.id;
+    if (!registrationId) {
+      return null;
+    }
+    const sends = await pool.query<OwnEmailSendRow>(FIND_OWN_EMAIL_SENDS_SQL, [
+      registrationId,
+    ]);
+    return {
+      email_sends: sends.rows.map(toEmailSendView),
+    };
   }
 
   async findTakenIdentifiers(
@@ -478,6 +670,92 @@ function toRegistrationView(
   };
 }
 
+function toOwnRegistrationView(
+  row: OwnRegistrationRow,
+  documents: readonly OwnDocumentRow[],
+): RegistrationView {
+  return {
+    id: row.id,
+    truth_declared_at: toUtcInstant(row.truth_declared_at),
+    created_at: toUtcInstant(row.created_at),
+    updated_at: toUtcInstant(row.updated_at),
+    email_send_status: emailSendStatus(row.last_sent_at),
+    company: {
+      cnpj: row.cnpj,
+      legal_name: row.legal_name,
+      trade_name: row.trade_name,
+      opening_date: row.opening_date,
+      email: row.company_email,
+      phone: row.phone,
+      website: row.website,
+    },
+    address: {
+      postal_code: row.postal_code,
+      street: row.street,
+      neighborhood: row.neighborhood,
+      city: row.city,
+      uf: row.uf.trim(),
+      complement: row.complement,
+    },
+    legal_representative: {
+      full_name: row.full_name,
+      cpf: row.cpf,
+      rg: row.rg,
+      birth_date: row.birth_date,
+      role: row.role,
+      photo: storedFileView({
+        id: row.photo_id,
+        mime_type: row.photo_mime_type,
+        size_bytes: row.photo_size_bytes,
+        original_filename: row.photo_original_filename,
+        created_at: row.photo_created_at,
+      }),
+    },
+    bank_account: {
+      bank_name: row.bank_name,
+      agency: row.agency,
+      account_number: row.account_number,
+      account_type: row.account_type,
+      pix_key_type: row.pix_key_type,
+      pix_key: row.pix_key,
+    },
+    documents: documents.map((document) => ({
+      document_type: document.document_type,
+      file: storedFileView({
+        id: document.file_id,
+        mime_type: document.mime_type,
+        size_bytes: document.size_bytes,
+        original_filename: document.original_filename,
+        created_at: document.created_at,
+      }),
+    })),
+  };
+}
+
+function emailSendStatus(lastSentAt: Date | string | null): {
+  state: 'not_sent' | 'sent';
+  last_sent_at: string | null;
+} {
+  if (lastSentAt === null) {
+    return {
+      state: 'not_sent',
+      last_sent_at: null,
+    };
+  }
+  return {
+    state: 'sent',
+    last_sent_at: toUtcInstant(lastSentAt),
+  };
+}
+
+function toEmailSendView(row: OwnEmailSendRow): EmailSendView {
+  return {
+    id: row.id,
+    sent_at: toUtcInstant(row.sent_at),
+    recipient: row.recipient,
+  };
+}
+
 function fileView(
   row: FileRow | undefined,
   file: SavedFile | undefined,
@@ -492,6 +770,23 @@ function fileView(
     original_filename: file.originalFilename,
     download_path: `/v1/files/${row.id}`,
     created_at: toUtcInstant(row.created_at),
+  };
+}
+
+function storedFileView(file: {
+  id: string;
+  mime_type: string;
+  size_bytes: string | number;
+  original_filename: string;
+  created_at: Date | string;
+}): FileView {
+  return {
+    id: file.id,
+    mime_type: file.mime_type,
+    size_bytes: Number(file.size_bytes),
+    original_filename: file.original_filename,
+    download_path: `/v1/files/${file.id}`,
+    created_at: toUtcInstant(file.created_at),
   };
 }
 

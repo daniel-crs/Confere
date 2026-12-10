@@ -12,6 +12,7 @@ import {
 import type { RegistrationInput, UploadedPart } from './registration.schema.js';
 import {
   RegistrationRepository,
+  type EmailSendsView,
   type RegistrationDraft,
   type RegistrationView,
 } from './registration.repository.js';
@@ -30,11 +31,20 @@ export class RegistrationService {
     private readonly writer: RegistrationWriter,
   ) {}
 
-  async readOwn(userId: string): Promise<void> {
-    const hasRegistration = await this.registrations.hasRegistration(userId);
-    if (!hasRegistration) {
+  async readOwn(userId: string): Promise<RegistrationView> {
+    const registration = await this.registrations.findOwn(userId);
+    if (!registration) {
       throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
     }
+    return registration;
+  }
+
+  async listOwnEmailSends(userId: string): Promise<EmailSendsView> {
+    const emailSends = await this.registrations.findOwnEmailSends(userId);
+    if (!emailSends) {
+      throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
+    }
+    return emailSends;
   }
 
   async create(

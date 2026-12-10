@@ -18,7 +18,10 @@ import {
   type RegistrationInput,
 } from './registration.schema.js';
 import { RegistrationService } from './registration.service.js';
-import type { RegistrationView } from './registration.repository.js';
+import type {
+  EmailSendsView,
+  RegistrationView,
+} from './registration.repository.js';
 
 type SessionRequest = {
   sessionUserId?: string;
@@ -30,8 +33,18 @@ export class RegistrationController {
 
   @Get('me')
   @UseGuards(SessionGuard)
-  readMine(@Req() request: SessionRequest): Promise<void> {
+  readMine(@Req() request: SessionRequest): Promise<RegistrationView> {
     return this.registrations.readOwn(requireSessionUserId(request));
+  }
+
+  @Get('me/email-sends')
+  @UseGuards(SessionGuard)
+  listMineEmailSends(
+    @Req() request: SessionRequest,
+  ): Promise<EmailSendsView> {
+    return this.registrations.listOwnEmailSends(
+      requireSessionUserId(request),
+    );
   }
 
   @Post()
