@@ -23,6 +23,7 @@ import {
 } from './registration.schema.js';
 import { RegistrationService } from './registration.service.js';
 import type {
+  EmailSendView,
   EmailSendsView,
   RegistrationView,
 } from './registration.repository.js';
@@ -49,6 +50,13 @@ export class RegistrationController {
     return this.registrations.listOwnEmailSends(
       requireSessionUserId(request),
     );
+  }
+
+  @Post('me/email-sends')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(SessionGuard, RegistrationRequiresGuard)
+  sendMine(@Req() request: SessionRequest): Promise<EmailSendView> {
+    return this.registrations.sendOwn(requireSessionUserId(request));
   }
 
   @Post()
