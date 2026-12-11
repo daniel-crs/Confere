@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -26,6 +27,7 @@ const CHECKLIST = [
 ] as const;
 const STATUS_NOT_SENT = "Cadastro ainda não enviado";
 const HISTORY_EMPTY = "Nenhum envio realizado.";
+const SEND_FAILED_MESSAGE = "Não foi possível enviar o cadastro.";
 
 const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   cnpj_card: "Cartão CNPJ",
@@ -140,6 +142,16 @@ function RegisteredHome({
   const router = useRouter();
   const [registration, setRegistration] = useState<RegistrationView | null>(null);
   const [emailSends, setEmailSends] = useState<EmailSendView[] | null>(null);
+  const [sendFailed, setSendFailed] = useState(false);
+  const sendInFlight = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -190,17 +202,77 @@ function RegisteredHome({
     router.push("/cadastro");
   }
 
+  async function sendByEmail() {
+    if (sendInFlight.current) {
+      return;
+    }
+    if (loginSessionFromStored(readStoredLoginRaw()) === null) {
+      onUnauthenticated();
+      return;
+    }
+    sendInFlight.current = true;
+    try {
+      const posted = await postEmailSend(token);
+      if (!mounted.current) {
+        return;
+      }
+      if (posted.status === "unauthenticated") {
+        onUnauthenticated();
+        return;
+      }
+      if (posted.status === "failed") {
+        setSendFailed(true);
+        return;
+      }
+      if (posted.status !== "sent") {
+        return;
+      }
+      setSendFailed(false);
+      const outcome = await loadRegisteredHome(token, new AbortController().signal);
+      if (!mounted.current) {
+        return;
+      }
+      if (outcome.status === "unauthenticated") {
+        onUnauthenticated();
+        return;
+      }
+      if (outcome.status === "ok") {
+        setRegistration(outcome.registration);
+        setEmailSends(outcome.emailSends);
+        setSendFailed(false);
+      }
+    } finally {
+      sendInFlight.current = false;
+    }
+  }
+
   return (
     <main>
       <div className="container-page flex flex-col gap-4 py-16">
         <h1 className="text-login-title text-text-strong">Home com cadastro</h1>
-        <button
-          type="button"
-          onClick={() => openEditor("update", 1)}
-          className="h-button w-fit rounded-control bg-primary px-4 text-button text-text-strong"
-        >
-          Atualizar dados
-        </button>
+        <div className="flex flex-wrap gap-4">
+          <button
+            type="button"
+            onClick={() => openEditor("update", 1)}
+            className="h-button w-fit rounded-control bg-primary px-4 text-button text-text-strong"
+          >
+            Atualizar dados
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void sendByEmail();
+            }}
+            className="h-button w-fit rounded-control bg-primary px-4 text-button text-text-strong"
+          >
+            Enviar por e-mail
+          </button>
+        </div>
+        {sendFailed ? (
+          <p className="text-alert text-text" role="alert">
+            {SEND_FAILED_MESSAGE}
+          </p>
+        ) : null}
 
         <section className="flex flex-col gap-2 rounded-control border border-border px-card-x py-card-y">
           <h2 className="text-card-title text-text-strong">Status de envio</h2>
@@ -491,6 +563,37 @@ type LoadOutcome =
       registration: RegistrationView;
       emailSends: EmailSendView[];
     };
+
+type EmailSendPostOutcome =
+  | { status: "sent" }
+  | { status: "unauthenticated" }
+  | { status: "failed" }
+  | { status: "unavailable" };
+
+async function postEmailSend(token: string): Promise<EmailSendPostOutcome> {
+  try {
+    const response = await fetch("/v1/registrations/me/email-sends", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (response.status === 401) {
+      return { status: "unauthenticated" };
+    }
+    if (response.status === 500) {
+      return { status: "failed" };
+    }
+    if (response.status === 201) {
+      return { status: "sent" };
+    }
+    return { status: "unavailable" };
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return { status: "unavailable" };
+    }
+    throw error;
+  }
+}
 
 async function loadRegisteredHome(
   token: string,
