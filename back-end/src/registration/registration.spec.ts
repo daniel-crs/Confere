@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   CnpjConflictException,
   CpfConflictException,
+  EmailSendFailedException,
   IdentifierConflictException,
   PersistFailedException,
   ResourceNotFoundException,
@@ -12,6 +13,7 @@ import {
   registrationBinaryDirectory,
   type SavedFile,
 } from './file-store.js';
+import { RegistrationEmailSender } from './registration.email-sender.js';
 import { RegistrationRepository } from './registration.repository.js';
 import type {
   RegistrationInput,
@@ -309,6 +311,44 @@ describe('RegistrationRepository', () => {
     expect(query).toHaveBeenCalledOnce();
   });
 
+  it('insere email_send com created_at igual a sent_at e devolve ISO-8601', async () => {
+    const sentAt = new Date('2026-12-11T18:40:00.000Z');
+    query.mockResolvedValue({
+      rows: [
+        {
+          id: '22222222-3333-4444-8555-666666666663',
+          sent_at: sentAt,
+          recipient: 'zello@exemplo.com',
+        },
+      ],
+    });
+
+    await expect(
+      repository.insertEmailSend('reg-1', sentAt, 'zello@exemplo.com'),
+    ).resolves.toEqual({
+      id: '22222222-3333-4444-8555-666666666663',
+      sent_at: '2026-12-11T18:40:00.000Z',
+      recipient: 'zello@exemplo.com',
+    });
+
+    const sql = query.mock.calls[0]?.[0] as string;
+    expect(sql).toMatch(/INSERT INTO email_sends\b/);
+    expect(sql).toMatch(/gen_random_uuid\(\)/);
+    expect(sql).toMatch(/\$2,\s*\$3,\s*\$2/);
+    expect(sql).toMatch(
+      /RETURNING[\s\S]*\bid\b[\s\S]*\bsent_at\b[\s\S]*\brecipient\b/,
+    );
+    expect(sql).not.toMatch(
+      /\b(UPDATE|DELETE)\b|INSERT INTO (?!email_sends\b)\w+/i,
+    );
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      'reg-1',
+      sentAt,
+      'zello@exemplo.com',
+    ]);
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   it('lê metadados do arquivo do dono com checagem de vínculo', async () => {
     query.mockResolvedValue({
       rows: [
@@ -371,18 +411,35 @@ describe('RegistrationService', () => {
   const findOwnEmailSends = vi.fn<(userId: string) => Promise<unknown>>();
   const findOwnFile =
     vi.fn<(userId: string, fileId: string) => Promise<unknown>>();
+  const insertEmailSend =
+    vi.fn<
+      (
+        registrationId: string,
+        sentAt: Date,
+        recipient: string,
+      ) => Promise<unknown>
+    >();
   const read = vi.fn<(storageKey: string) => Promise<Buffer>>();
+  const send = vi.fn<(registration: unknown) => Promise<string>>();
   const service = new RegistrationService(
-    { findOwn, findOwnEmailSends, findOwnFile } as unknown as RegistrationRepository,
+    {
+      findOwn,
+      findOwnEmailSends,
+      findOwnFile,
+      insertEmailSend,
+    } as unknown as RegistrationRepository,
     { read } as unknown as FileStore,
     {} as RegistrationWriter,
+    { send } as unknown as RegistrationEmailSender,
   );
 
   beforeEach(() => {
     findOwn.mockReset();
     findOwnEmailSends.mockReset();
     findOwnFile.mockReset();
+    insertEmailSend.mockReset();
     read.mockReset();
+    send.mockReset();
   });
 
   it('responde cadastro ausente sem devolver o objeto', async () => {
@@ -431,6 +488,85 @@ describe('RegistrationService', () => {
     findOwnEmailSends.mockResolvedValue(view);
 
     await expect(service.listOwnEmailSends('user-1')).resolves.toBe(view);
+  });
+
+  it('responde 404 sem cadastro e não envia nem insere', async () => {
+    findOwn.mockResolvedValue(null);
+
+    await expect(service.sendOwn('user-1')).rejects.toEqual(
+      new ResourceNotFoundException('Cadastro não encontrado.'),
+    );
+    expect(findOwn).toHaveBeenCalledWith('user-1');
+    expect(send).not.toHaveBeenCalled();
+    expect(insertEmailSend).not.toHaveBeenCalled();
+  });
+
+  it('não insere quando o sender não conclui', async () => {
+    const view = { id: 'reg-1' };
+    findOwn.mockResolvedValue(view);
+    send.mockRejectedValue(new Error('O envio do cadastro não concluiu.'));
+
+    await expect(service.sendOwn('user-1')).rejects.toEqual(
+      new EmailSendFailedException(),
+    );
+    expect(send).toHaveBeenCalledWith(view);
+    expect(insertEmailSend).not.toHaveBeenCalled();
+  });
+
+  it('insere só depois do sender resolver e devolve a linha', async () => {
+    const view = {
+      id: 'reg-1',
+      company: { legal_name: 'Padaria Exemplo Ltda' },
+    };
+    const recorded = {
+      id: '22222222-3333-4444-8555-666666666663',
+      sent_at: '2026-12-11T18:40:00.000Z',
+      recipient: 'zello@exemplo.com',
+    };
+    findOwn.mockResolvedValue(view);
+    send.mockResolvedValue('zello@exemplo.com');
+    insertEmailSend.mockResolvedValue(recorded);
+    const before = Date.now();
+
+    await expect(service.sendOwn('user-1')).resolves.toBe(recorded);
+
+    const after = Date.now();
+    expect(send).toHaveBeenCalledWith(view);
+    expect(insertEmailSend).toHaveBeenCalledOnce();
+    expect(send.mock.invocationCallOrder[0]).toBeLessThan(
+      insertEmailSend.mock.invocationCallOrder[0] ?? 0,
+    );
+    const [registrationId, sentAt, recipient] =
+      insertEmailSend.mock.calls[0] ?? [];
+    expect(registrationId).toBe('reg-1');
+    expect(sentAt).toBeInstanceOf(Date);
+    expect(sentAt?.getTime()).toBeGreaterThanOrEqual(before);
+    expect(sentAt?.getTime()).toBeLessThanOrEqual(after);
+    expect(recipient).toBe('zello@exemplo.com');
+  });
+
+  it('reenvio acrescenta outra linha sem apagar o histórico', async () => {
+    const view = { id: 'reg-1' };
+    findOwn.mockResolvedValue(view);
+    send.mockResolvedValue('zello@exemplo.com');
+    insertEmailSend
+      .mockResolvedValueOnce({
+        id: '22222222-3333-4444-8555-666666666661',
+        sent_at: '2026-12-11T18:40:00.000Z',
+        recipient: 'zello@exemplo.com',
+      })
+      .mockResolvedValueOnce({
+        id: '22222222-3333-4444-8555-666666666662',
+        sent_at: '2026-12-11T18:41:00.000Z',
+        recipient: 'zello@exemplo.com',
+      });
+
+    await service.sendOwn('user-1');
+    await service.sendOwn('user-1');
+
+    expect(insertEmailSend).toHaveBeenCalledTimes(2);
+    expect(insertEmailSend.mock.calls[0]?.[0]).toBe('reg-1');
+    expect(insertEmailSend.mock.calls[1]?.[0]).toBe('reg-1');
   });
 
   it('cenário 5: lê o binário do próprio arquivo sem storage_key', async () => {
@@ -632,6 +768,7 @@ describe('RegistrationService.create', () => {
     } as unknown as RegistrationRepository,
     { saveAll, discard } as unknown as FileStore,
     { write } as unknown as RegistrationWriter,
+    {} as RegistrationEmailSender,
   );
 
   beforeEach(() => {
@@ -725,6 +862,7 @@ describe('RegistrationService.updateOwn', () => {
     } as unknown as RegistrationRepository,
     { saveAll, discard } as unknown as FileStore,
     { update } as unknown as RegistrationWriter,
+    {} as RegistrationEmailSender,
   );
 
   beforeEach(() => {
