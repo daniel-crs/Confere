@@ -16,7 +16,7 @@ Este documento define o **modelo relacional** da v1: diagrama ER, especificaçã
 | Nomes | tabelas no plural, colunas em `snake_case` |
 | Persistência | só cadastro **confirmado** (R04); sem tabela de rascunho na v1 |
 | Cardinalidade | 1 cadastro salvo por usuário (`registrations.user_id` UNIQUE) |
-| Exclusão (R07) | hard delete; cadastro + arquivos + histórico de envios em `ON DELETE CASCADE` |
+| Exclusão do cadastro | o usuário não exclui o cadastro salvo |
 | Arquivos | metadados em `files`; binário fora do banco (`storage_key`) |
 
 ## Diagrama ER
@@ -37,7 +37,7 @@ erDiagram
 | Tabela | Regras | Papel |
 | --- | --- | --- |
 | `users` | R01 | Conta convidada (e-mail + hash de senha); sem self-service |
-| `registrations` | R04–R07 | Agregado do cadastro salvo + aceite da declaração |
+| `registrations` | R04–R06 | Agregado do cadastro salvo + aceite da declaração |
 | `company_profiles` | R03 empresa | CNPJ, razão social, fantasia (opc.), abertura, contato (site opc.) |
 | `company_addresses` | R03 endereço | CEP, logradouro, bairro, cidade, UF; complemento opcional |
 | `legal_representatives` | R03 representante | Dados pessoais + FK da foto 3×4 |
@@ -55,7 +55,7 @@ Convenções comuns:
 - **PK:** `id UUID` em todas as tabelas.
 - **Auditoria:** `created_at` / `updated_at` (`TIMESTAMPTZ`) onde indicado; `email_sends` usa só `sent_at` (evento imutável).
 - **FKs de cadastro:** filhos de `registrations` usam `ON DELETE CASCADE`.
-- **Arquivos:** remoção do cadastro cascateia filhos e, via triggers do DDL, remove metadados em `files` referenciados (binário no storage fica a cargo da aplicação).
+- **Arquivos:** integridade referencial — um `DELETE` em `registrations` cascateia filhos e, via triggers do DDL, remove metadados em `files` referenciados (binário no storage fica a cargo da aplicação).
 
 ### `users`
 
@@ -251,7 +251,7 @@ Histórico de envios **bem-sucedidos** à equipe Zello (R05, R08). Falha de envi
 
 - **PK:** `id`
 - **Uniques:** —
-- **FKs:** `registration_id` → `registrations(id)` `ON DELETE CASCADE` (R07 remove o histórico junto)
+- **FKs:** `registration_id` → `registrations(id)` `ON DELETE CASCADE` (integridade referencial: o histórico não permanece sem o cadastro)
 - **Índices sugeridos:** (`registration_id`, `sent_at DESC`) para listar histórico
 
 Zero linhas = histórico vazio / “ainda não enviado”.
@@ -268,17 +268,6 @@ Sem coluna de status redundante obrigatória:
 | Já enviado | existe ≥ 1 linha; UI usa último `sent_at` e lista ordenada |
 
 Edição (R06) atualiza `registrations.updated_at` e dados filhos, **sem** apagar `email_sends`.
-
----
-
-## Exclusão (R07)
-
-Hard delete do agregado `registrations` (`DELETE FROM registrations WHERE id = …`):
-
-1. `ON DELETE CASCADE` remove filhos 1:1 (`company_profiles`, `company_addresses`, `legal_representatives`, `bank_accounts`).
-2. Remove `registration_documents` e `email_sends`.
-3. Triggers `AFTER DELETE` em representante/documentos removem metadados em `files`; a aplicação remove o binário no storage.
-4. O `users` permanece (`ON DELETE RESTRICT` na FK); sem linha em `registrations` → estado sem cadastro.
 
 ---
 
@@ -304,8 +293,6 @@ Hard delete do agregado `registrations` (`DELETE FROM registrations WHERE id = �
 | **R05** Status / histórico de envio | Inclui estado vazio | `email_sends` (0..N); status derivado |
 | **R06** Editar / atualizar | Atualiza dados; mantém histórico | `updated_at` + update dos filhos; `email_sends` intacto |
 | **R06** Só após declaração | Nova confirmação | atualiza `truth_declared_at` / `updated_at` no save |
-| **R07** Exclusão total | Hard delete dados + docs + envios | `DELETE registrations` com CASCADE (+ limpeza de `files`/storage) |
-| **R07** Usuário sem cadastro depois | Conta permanece | `users` sem `registrations` |
 | **R08** Envio bem-sucedido | Registro acumulativo | insert em `email_sends` |
 | **R08** Falha de envio | Não polui histórico | nenhuma linha em falha |
 | **R08** Reenvio | Histórico cresce | novas linhas em `email_sends` |
@@ -321,7 +308,7 @@ Hard delete do agregado `registrations` (`DELETE FROM registrations WHERE id = �
 | Self-service de conta | Acesso só por convite |
 | Checklist de 9 documentos | v1 usa exatamente 4 slots |
 | Tabela de rascunho / sync multi-dispositivo | Só cadastro confirmado |
-| Soft delete (`deleted_at`) | Exclusão hard (R07) |
+| Soft delete (`deleted_at`) | a v1 não apaga o cadastro do usuário |
 | Coluna redundante de “status de envio” | Derivado de `email_sends` |
 
 ## DDL PostgreSQL
@@ -508,7 +495,7 @@ CREATE INDEX idx_email_sends_registration_id_sent_at
   ON email_sends (registration_id, sent_at DESC);
 
 -- ---------------------------------------------------------------------------
--- ON DELETE: limpeza de metadados em files (R07)
+-- ON DELETE: integridade referencial e limpeza de metadados em files
 --
 -- Filhos de registrations usam ON DELETE CASCADE.
 -- FKs para files usam ON DELETE RESTRICT (evita apagar arquivo ainda referenciado).
@@ -548,11 +535,11 @@ COMMIT;
 
 | Origem | Destino | Comportamento |
 | --- | --- | --- |
-| `registrations.user_id` | `users` | `RESTRICT` — exclusão de cadastro não remove a conta |
-| Filhos 1:1 / docs / envios → `registrations` | `registrations` | `CASCADE` — `DELETE` do cadastro remove perfil, endereço, representante, banco, documentos e `email_sends` |
+| `registrations.user_id` | `users` | `RESTRICT` — impede apagar `users` enquanto existir `registrations` |
+| Filhos 1:1 / docs / envios → `registrations` | `registrations` | `CASCADE` — `DELETE` em `registrations` remove perfil, endereço, representante, banco, documentos e `email_sends` |
 | `legal_representatives.photo_file_id` / `registration_documents.file_id` | `files` | `RESTRICT` + trigger `AFTER DELETE` que remove o metadado em `files` |
 | `users` com cadastro existente | — | bloqueado enquanto existir `registrations` (`RESTRICT`) |
 
-Exclusão do agregado (R07): `DELETE FROM registrations WHERE id = …;` cascateia filhos, dispara purge de `files` e deixa o `users` intacto (Home vazia).
+Integridade referencial: um `DELETE` em `registrations` cascateia os filhos, dispara o purge de `files` e não remove a linha em `users`.
 
 **Nota:** em edição (R06), se a aplicação trocar `photo_file_id` / `file_id`, deve apagar o `files` antigo e o binário no storage — os triggers só cobrem delete das linhas referenciadoras.

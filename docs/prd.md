@@ -13,7 +13,7 @@ Este documento é a entrada de produto da v1: problema, usuário, escopo, jornad
 
 A pessoa convidada precisa registrar a pessoa jurídica e enviar esse cadastro à equipe Zello.
 
-O objetivo da v1 é esse caminho fechado: autenticar, preencher, revisar e salvar, e então consultar, corrigir, excluir ou enviar o cadastro.
+O objetivo da v1 é esse caminho fechado: autenticar, preencher, revisar e salvar, e então consultar, corrigir ou enviar o cadastro.
 
 ## Usuário
 
@@ -21,11 +21,11 @@ Conta já criada por convite, com e-mail e senha. Não há self-service para cri
 
 ## Escopo da versão 1
 
-Na primeira versão, o usuário convidado autentica com e-mail e senha, inicia e preenche o cadastro da pessoa jurídica em etapas, revisa e salva, depois visualiza, edita, exclui ou envia o cadastro por e-mail.
+Na primeira versão, o usuário convidado autentica com e-mail e senha, inicia e preenche o cadastro da pessoa jurídica em etapas, revisa e salva, depois visualiza, edita ou envia o cadastro por e-mail.
 
 ## Jornadas
 
-Três caminhos. O desenho de cada um, tela a tela, está no mapeamento; aqui fica só o resultado que a pessoa percebe.
+Dois caminhos. O desenho de cada um, tela a tela, está no mapeamento; aqui fica só o resultado que a pessoa percebe.
 
 ### Primeiro cadastro
 
@@ -37,15 +37,9 @@ Diagrama: seção **Fluxo inicial (primeiro cadastro)** do [mapeamento](mapeamen
 
 ### Cadastro já salvo
 
-Depois do login, a Home abre direto no cadastro da última confirmação, com as seções, o status de envio e o histórico. Dali a pessoa atualiza o cadastro inteiro, edita uma seção, pede a exclusão ou envia por e-mail. Edição e atualização só substituem o salvo depois de uma nova revisão com declaração. O envio permanece na mesma Home.
+Depois do login, a Home abre direto no cadastro da última confirmação, com as seções, o status de envio e o histórico. Dali a pessoa atualiza o cadastro inteiro, edita uma seção ou envia por e-mail. Edição e atualização só substituem o salvo depois de uma nova revisão com declaração. O envio permanece na mesma Home.
 
 Diagrama: seção **Fluxo com dados (cadastro já salvo)** do [mapeamento](mapeamento-fluxos-prototipo.md).
-
-### Exclusão com confirmação
-
-**Excluir tudo** abre a confirmação e avisa que dados e documentos saem de forma irreversível. Cancelar mantém o cadastro. Confirmar remove dados, documentos e histórico de envios e devolve a Home vazia. A conta continua. A modal ainda não é um frame do Figma; o mapeamento a inclui como passo obrigatório da v1.
-
-Diagrama: seção **Fluxo de exclusão (com confirmação)** do [mapeamento](mapeamento-fluxos-prototipo.md).
 
 ## Capacidades
 
@@ -67,7 +61,7 @@ Cada capacidade tem o objetivo e o que se observa no caminho feliz e nas falhas 
 | | Critério |
 | --- | --- |
 | Caminho feliz | A Home vazia lista os 4 documentos obrigatórios e **Iniciar cadastro** abre os dados da empresa. |
-| Bloqueia | Sem sessão, o estado autenticado não abre. Se já existe cadastro, a Home mostra o cadastro salvo. Sem cadastro salvo, visualizar, editar, excluir e enviar ficam indisponíveis. |
+| Bloqueia | Sem sessão, o estado autenticado não abre. Se já existe cadastro, a Home mostra o cadastro salvo. Sem cadastro salvo, visualizar, editar e enviar ficam indisponíveis. |
 
 ### R03 — Preencher cadastro em etapas
 
@@ -105,15 +99,6 @@ Cada capacidade tem o objetivo e o que se observa no caminho feliz e nas falhas 
 | Caminho feliz | Edição por seção e atualização completa usam as mesmas etapas e a mesma revisão. Depois da nova declaração, o salvo passa a ser o que foi confirmado e o histórico de envios continua. Arquivo omitido permanece. |
 | Bloqueia | Sair sem confirmar mantém o anterior. Declaração ausente não persiste a edição. Sem cadastro salvo, a edição não está disponível. |
 
-### R07 — Excluir cadastro
-
-**Objetivo.** Remover o cadastro inteiro somente depois de confirmação explícita.
-
-| | Critério |
-| --- | --- |
-| Caminho feliz | Confirmar remove dados, documentos e histórico e devolve a Home vazia. A conta permanece; um cadastro novo começa do zero. |
-| Bloqueia | Cancelar ou fechar a confirmação não apaga. Falha na remoção mantém o cadastro. Sem cadastro salvo, a exclusão não está disponível. |
-
 ### R08 — Enviar cadastro por e-mail
 
 **Objetivo.** Enviar o cadastro persistido à equipe Zello e acumular o histórico de envios.
@@ -132,7 +117,6 @@ Cada capacidade tem o objetivo e o que se observa no caminho feliz e nas falhas 
 | Exatamente 4 documentos | Cartão CNPJ, comprovante de endereço da empresa, identidade do representante e comprovante bancário. PDF, JPG ou PNG, até 10 MB cada. |
 | PIX opcional | Banco, agência, conta com dígito e tipo de conta são obrigatórios. Tipo e chave PIX entram juntos ou ficam de fora. |
 | Edição não apaga histórico | Trocar o cadastro salvo conserva os envios já registrados. |
-| Exclusão só após confirmação | Sem o passo explícito, nada é removido. Confirmar apaga cadastro, arquivos e envios, e mantém a conta. |
 | Envio não altera o conteúdo | O e-mail lê o cadastro salvo e só acrescenta o registro do sucesso. |
 | CNPJ e CPF únicos | O mesmo CNPJ ou o mesmo CPF não se repete em outro cadastro. |
 
@@ -148,10 +132,9 @@ Qual rota cumpre qual capacidade. Entrada, saída e erros estão no [contrato](d
 | R04 | `POST /v1/registrations` |
 | R05 | `GET /v1/registrations/me`, `GET /v1/files/{id}`, `GET /v1/registrations/me/email-sends` |
 | R06 | `PUT /v1/registrations/me` |
-| R07 | `DELETE /v1/registrations/me` |
 | R08 | `POST /v1/registrations/me/email-sends` |
 
-O modelo em [docs/modelo-banco.md](modelo-banco.md) já fixa onde isso persiste: um cadastro confirmado por usuário, quatro documentos, arquivos e histórico só de envios bem-sucedidos. Exclusão remove cadastro, arquivos e envios e deixa a conta.
+O modelo em [docs/modelo-banco.md](modelo-banco.md) já fixa onde isso persiste: um cadastro confirmado por usuário, quatro documentos, arquivos e histórico só de envios bem-sucedidos.
 
 ## Fora de escopo
 
@@ -162,6 +145,7 @@ O modelo em [docs/modelo-banco.md](modelo-banco.md) já fixa onde isso persiste:
 | Checklist de 9 documentos | A v1 usa os 4 slots da etapa Documentos. |
 | Rascunho no servidor | Só existe cadastro confirmado. |
 | Logout e renovação de sessão | Sem ação de sair nem de renovar o acesso. Sessão ausente pede login de novo. |
+| Exclusão do cadastro | O usuário não exclui o cadastro salvo (antigo R07). |
 
 ## Premissas em aberto
 
@@ -186,5 +170,4 @@ Capacidade, fluxo no mapeamento e endpoint no contrato.
 | R04 Salvar | Revisão → Home com cadastro | `POST /v1/registrations` |
 | R05 Visualizar | Home com cadastro, seções, status e histórico | `GET /v1/registrations/me`, `GET /v1/files/{id}`, `GET /v1/registrations/me/email-sends` |
 | R06 Editar | Editar seção ou atualizar dados → revisão → Home com cadastro | `PUT /v1/registrations/me` |
-| R07 Excluir | Excluir tudo → confirmação → Home vazia | `DELETE /v1/registrations/me` |
 | R08 Enviar | Enviar por e-mail, sem sair da Home | `POST /v1/registrations/me/email-sends` |
