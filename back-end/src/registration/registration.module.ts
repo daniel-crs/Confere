@@ -5,6 +5,10 @@ import { FileStore } from './file-store.js';
 import { RegistrationExistsGuard } from './registration-exists.guard.js';
 import { RegistrationRequiresGuard } from './registration-requires.guard.js';
 import { RegistrationController } from './registration.controller.js';
+import {
+  RegistrationEmailSender,
+  registrationEmailSenderFromProcess,
+} from './registration.email-sender.js';
 import { RegistrationRepository } from './registration.repository.js';
 import { RegistrationService } from './registration.service.js';
 import {
@@ -25,6 +29,10 @@ import {
       provide: RegistrationWriter,
       inject: [RegistrationRepository],
       useFactory: registrationWriterFromProcess,
+    },
+    {
+      provide: RegistrationEmailSender,
+      useFactory: registrationEmailSenderFromProcess,
     },
   ],
 })
