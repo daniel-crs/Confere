@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Put,
   Req,
   UseGuards,
   UseInterceptors,
@@ -12,10 +13,13 @@ import {
 import { UnauthenticatedException } from '../http/contract-exception.filter.js';
 import { SessionGuard } from '../session/session.guard.js';
 import { RegistrationExistsGuard } from './registration-exists.guard.js';
+import { RegistrationRequiresGuard } from './registration-requires.guard.js';
 import { RegistrationMultipartInterceptor } from './registration.multipart.js';
 import {
   registrationSchema,
+  registrationUpdateSchema,
   type RegistrationInput,
+  type RegistrationUpdateInput,
 } from './registration.schema.js';
 import { RegistrationService } from './registration.service.js';
 import type {
@@ -56,6 +60,17 @@ export class RegistrationController {
     @Body({ schema: registrationSchema }) body: RegistrationInput,
   ): Promise<RegistrationView> {
     return this.registrations.create(requireSessionUserId(request), body);
+  }
+
+  @Put('me')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(SessionGuard, RegistrationRequiresGuard)
+  @UseInterceptors(RegistrationMultipartInterceptor)
+  updateMine(
+    @Req() request: SessionRequest,
+    @Body({ schema: registrationUpdateSchema }) body: RegistrationUpdateInput,
+  ): Promise<RegistrationView> {
+    return this.registrations.updateOwn(requireSessionUserId(request), body);
   }
 }
 

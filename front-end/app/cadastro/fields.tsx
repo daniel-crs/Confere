@@ -46,16 +46,19 @@ export function FileField({
   name,
   label,
   file,
+  savedName = null,
   error,
   onSelect,
 }: {
   name: string;
   label: string;
   file: File | null;
+  savedName?: string | null;
   error?: string;
   onSelect: (file: File | null) => void;
 }) {
   const errorId = `${name}-error`;
+  const visibleName = file?.name ?? savedName ?? "";
   return (
     <div className="flex flex-col gap-2">
       <FieldLabel name={name} label={label} />
@@ -68,8 +71,8 @@ export function FileField({
         aria-describedby={error !== undefined ? errorId : undefined}
         className="text-input text-text"
       />
-      {file !== null ? (
-        <p className="text-card-support text-text-muted">{file.name}</p>
+      {visibleName !== "" ? (
+        <p className="text-card-support text-text-muted">{visibleName}</p>
       ) : null}
       <FieldAlert id={errorId} message={error} />
     </div>

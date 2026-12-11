@@ -66,7 +66,7 @@ export type UploadedPart = {
 export type AccountType = 'checking' | 'savings';
 export type PixKeyType = 'cpf' | 'cnpj' | 'email' | 'phone' | 'random';
 
-export type RegistrationInput = {
+type RegistrationTexts = {
   company: {
     cnpj: string;
     legal_name: string;
@@ -90,7 +90,6 @@ export type RegistrationInput = {
     rg: string;
     birth_date: string;
     role: string;
-    photo: UploadedPart;
   };
   bank_account: {
     bank_name: string;
@@ -100,11 +99,29 @@ export type RegistrationInput = {
     pix_key_type: PixKeyType | null;
     pix_key: string | null;
   };
+};
+
+export type RegistrationInput = RegistrationTexts & {
+  legal_representative: RegistrationTexts['legal_representative'] & {
+    photo: UploadedPart;
+  };
   documents: {
     cnpj_card: UploadedPart;
     company_address_proof: UploadedPart;
     legal_rep_id: UploadedPart;
     bank_proof: UploadedPart;
+  };
+};
+
+export type RegistrationUpdateInput = RegistrationTexts & {
+  legal_representative: RegistrationTexts['legal_representative'] & {
+    photo?: UploadedPart;
+  };
+  documents: {
+    cnpj_card?: UploadedPart;
+    company_address_proof?: UploadedPart;
+    legal_rep_id?: UploadedPart;
+    bank_proof?: UploadedPart;
   };
 };
 
@@ -115,67 +132,90 @@ type FieldError = {
 
 type PartRecord = Record<string, unknown>;
 
+type SchemaOptions = {
+  requireFiles: boolean;
+};
+
 function optionalPart() {
   return z.unknown().optional();
 }
 
-export const registrationSchema = z
-  .strictObject({
-    'company.cnpj': optionalPart(),
-    'company.legal_name': optionalPart(),
-    'company.trade_name': optionalPart(),
-    'company.opening_date': optionalPart(),
-    'company.email': optionalPart(),
-    'company.phone': optionalPart(),
-    'company.website': optionalPart(),
-    'address.postal_code': optionalPart(),
-    'address.street': optionalPart(),
-    'address.neighborhood': optionalPart(),
-    'address.city': optionalPart(),
-    'address.uf': optionalPart(),
-    'address.complement': optionalPart(),
-    'legal_representative.full_name': optionalPart(),
-    'legal_representative.cpf': optionalPart(),
-    'legal_representative.rg': optionalPart(),
-    'legal_representative.birth_date': optionalPart(),
-    'legal_representative.role': optionalPart(),
-    'legal_representative.photo': optionalPart(),
-    'bank_account.bank_name': optionalPart(),
-    'bank_account.agency': optionalPart(),
-    'bank_account.account_number': optionalPart(),
-    'bank_account.account_type': optionalPart(),
-    'bank_account.pix_key_type': optionalPart(),
-    'bank_account.pix_key': optionalPart(),
-    'documents.cnpj_card': optionalPart(),
-    'documents.company_address_proof': optionalPart(),
-    'documents.legal_rep_id': optionalPart(),
-    'documents.bank_proof': optionalPart(),
-    truth_declared: optionalPart(),
-  })
-  .superRefine((parts, context) => {
-    const interpreted = interpretRegistration(parts);
-    if (!interpreted.accepted) {
-      for (const field of interpreted.fields) {
-        context.addIssue({
-          code: 'custom',
-          path: [field.name],
-          message: field.message,
-        });
+function buildRegistrationSchema(
+  options: SchemaOptions & { requireFiles: true },
+): z.ZodType<RegistrationInput>;
+function buildRegistrationSchema(
+  options: SchemaOptions & { requireFiles: false },
+): z.ZodType<RegistrationUpdateInput>;
+function buildRegistrationSchema(
+  options: SchemaOptions,
+): z.ZodType<RegistrationInput | RegistrationUpdateInput> {
+  return z
+    .strictObject({
+      'company.cnpj': optionalPart(),
+      'company.legal_name': optionalPart(),
+      'company.trade_name': optionalPart(),
+      'company.opening_date': optionalPart(),
+      'company.email': optionalPart(),
+      'company.phone': optionalPart(),
+      'company.website': optionalPart(),
+      'address.postal_code': optionalPart(),
+      'address.street': optionalPart(),
+      'address.neighborhood': optionalPart(),
+      'address.city': optionalPart(),
+      'address.uf': optionalPart(),
+      'address.complement': optionalPart(),
+      'legal_representative.full_name': optionalPart(),
+      'legal_representative.cpf': optionalPart(),
+      'legal_representative.rg': optionalPart(),
+      'legal_representative.birth_date': optionalPart(),
+      'legal_representative.role': optionalPart(),
+      'legal_representative.photo': optionalPart(),
+      'bank_account.bank_name': optionalPart(),
+      'bank_account.agency': optionalPart(),
+      'bank_account.account_number': optionalPart(),
+      'bank_account.account_type': optionalPart(),
+      'bank_account.pix_key_type': optionalPart(),
+      'bank_account.pix_key': optionalPart(),
+      'documents.cnpj_card': optionalPart(),
+      'documents.company_address_proof': optionalPart(),
+      'documents.legal_rep_id': optionalPart(),
+      'documents.bank_proof': optionalPart(),
+      truth_declared: optionalPart(),
+    })
+    .superRefine((parts, context) => {
+      const interpreted = interpretRegistration(parts, options);
+      if (!interpreted.accepted) {
+        for (const field of interpreted.fields) {
+          context.addIssue({
+            code: 'custom',
+            path: [field.name],
+            message: field.message,
+          });
+        }
       }
-    }
-  })
-  .transform((parts): RegistrationInput => {
-    const interpreted = interpretRegistration(parts);
-    if (!interpreted.accepted) {
-      throw new Error('Cadastro recusado chegou ao transform.');
-    }
-    return interpreted.accepted;
-  });
+    })
+    .transform((parts): RegistrationInput | RegistrationUpdateInput => {
+      const interpreted = interpretRegistration(parts, options);
+      if (!interpreted.accepted) {
+        throw new Error('Cadastro recusado chegou ao transform.');
+      }
+      return interpreted.accepted;
+    });
+}
+
+export const registrationSchema = buildRegistrationSchema({
+  requireFiles: true,
+});
+
+export const registrationUpdateSchema = buildRegistrationSchema({
+  requireFiles: false,
+});
 
 function interpretRegistration(
   input: unknown,
+  options: SchemaOptions,
 ):
-  | { accepted: RegistrationInput }
+  | { accepted: RegistrationInput | RegistrationUpdateInput }
   | { accepted?: undefined; fields: FieldError[] } {
   if (!isPartRecord(input)) {
     return { fields: [{ name: 'body', message: REQUIRED_FIELD }] };
@@ -212,56 +252,92 @@ function interpretRegistration(
   const birthDate = readDate(input, 'legal_representative.birth_date', fields);
   const accountType = readAccountType(input, fields);
   const pix = readPix(input, fields);
-  const files = readFiles(input, fields);
+  const files = readFiles(input, fields, options.requireFiles);
   readTruth(input, fields);
   if (fields.length > 0 || !accountType) {
     return { fields };
   }
+  const base = {
+    company: {
+      cnpj,
+      legal_name: requiredText(texts, 'company.legal_name'),
+      trade_name: optionalText(input, 'company.trade_name'),
+      opening_date: openingDate,
+      email,
+      phone: requiredText(texts, 'company.phone'),
+      website: optionalText(input, 'company.website'),
+    },
+    address: {
+      postal_code: postalCode,
+      street: requiredText(texts, 'address.street'),
+      neighborhood: requiredText(texts, 'address.neighborhood'),
+      city: requiredText(texts, 'address.city'),
+      uf,
+      complement: optionalText(input, 'address.complement'),
+    },
+    bank_account: {
+      bank_name: requiredText(texts, 'bank_account.bank_name'),
+      agency: requiredText(texts, 'bank_account.agency'),
+      account_number: requiredText(texts, 'bank_account.account_number'),
+      account_type: accountType,
+      pix_key_type: pix.pix_key_type,
+      pix_key: pix.pix_key,
+    },
+  };
+  if (options.requireFiles) {
+    return {
+      accepted: {
+        ...base,
+        legal_representative: {
+          full_name: requiredText(texts, 'legal_representative.full_name'),
+          cpf,
+          rg: requiredText(texts, 'legal_representative.rg'),
+          birth_date: birthDate,
+          role: requiredText(texts, 'legal_representative.role'),
+          photo: requiredFile(files, 'legal_representative.photo'),
+        },
+        documents: {
+          cnpj_card: requiredFile(files, 'documents.cnpj_card'),
+          company_address_proof: requiredFile(
+            files,
+            'documents.company_address_proof',
+          ),
+          legal_rep_id: requiredFile(files, 'documents.legal_rep_id'),
+          bank_proof: requiredFile(files, 'documents.bank_proof'),
+        },
+      } satisfies RegistrationInput,
+    };
+  }
   return {
     accepted: {
-      company: {
-        cnpj,
-        legal_name: requiredText(texts, 'company.legal_name'),
-        trade_name: optionalText(input, 'company.trade_name'),
-        opening_date: openingDate,
-        email,
-        phone: requiredText(texts, 'company.phone'),
-        website: optionalText(input, 'company.website'),
-      },
-      address: {
-        postal_code: postalCode,
-        street: requiredText(texts, 'address.street'),
-        neighborhood: requiredText(texts, 'address.neighborhood'),
-        city: requiredText(texts, 'address.city'),
-        uf,
-        complement: optionalText(input, 'address.complement'),
-      },
+      ...base,
       legal_representative: {
         full_name: requiredText(texts, 'legal_representative.full_name'),
         cpf,
         rg: requiredText(texts, 'legal_representative.rg'),
         birth_date: birthDate,
         role: requiredText(texts, 'legal_representative.role'),
-        photo: requiredFile(files, 'legal_representative.photo'),
-      },
-      bank_account: {
-        bank_name: requiredText(texts, 'bank_account.bank_name'),
-        agency: requiredText(texts, 'bank_account.agency'),
-        account_number: requiredText(texts, 'bank_account.account_number'),
-        account_type: accountType,
-        pix_key_type: pix.pix_key_type,
-        pix_key: pix.pix_key,
+        ...(files['legal_representative.photo']
+          ? { photo: files['legal_representative.photo'] }
+          : {}),
       },
       documents: {
-        cnpj_card: requiredFile(files, 'documents.cnpj_card'),
-        company_address_proof: requiredFile(
-          files,
-          'documents.company_address_proof',
-        ),
-        legal_rep_id: requiredFile(files, 'documents.legal_rep_id'),
-        bank_proof: requiredFile(files, 'documents.bank_proof'),
+        ...(files['documents.cnpj_card']
+          ? { cnpj_card: files['documents.cnpj_card'] }
+          : {}),
+        ...(files['documents.company_address_proof']
+          ? {
+              company_address_proof: files['documents.company_address_proof'],
+            }
+          : {}),
+        ...(files['documents.legal_rep_id']
+          ? { legal_rep_id: files['documents.legal_rep_id'] }
+          : {}),
+        ...(files['documents.bank_proof']
+          ? { bank_proof: files['documents.bank_proof'] }
+          : {}),
       },
-    },
+    } satisfies RegistrationUpdateInput,
   };
 }
 
@@ -390,10 +466,11 @@ function readPix(
 function readFiles(
   parts: PartRecord,
   fields: FieldError[],
+  requireFiles: boolean,
 ): Record<string, UploadedPart> {
   const files: Record<string, UploadedPart> = {};
   for (const name of FILE_FIELDS) {
-    const file = readFile(parts[name], name, fields);
+    const file = readFile(parts[name], name, fields, requireFiles);
     if (file) {
       files[name] = file;
     }
@@ -405,7 +482,14 @@ function readFile(
   value: unknown,
   name: string,
   fields: FieldError[],
+  requireFiles: boolean,
 ): UploadedPart | undefined {
+  if (value === undefined) {
+    if (requireFiles) {
+      fields.push({ name, message: FILE_REQUIRED });
+    }
+    return undefined;
+  }
   if (!isUploadedPart(value)) {
     fields.push({ name, message: FILE_REQUIRED });
     return undefined;

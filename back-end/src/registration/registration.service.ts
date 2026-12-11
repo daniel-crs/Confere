@@ -9,11 +9,17 @@ import {
   RegistrationExistsException,
   ResourceNotFoundException,
 } from '../http/contract-exception.filter.js';
-import type { RegistrationInput, UploadedPart } from './registration.schema.js';
+import type {
+  RegistrationInput,
+  RegistrationUpdateInput,
+  UploadedPart,
+} from './registration.schema.js';
 import {
   RegistrationRepository,
   type EmailSendsView,
   type RegistrationDraft,
+  type RegistrationUpdateDraft,
+  type RegistrationUpdateResult,
   type RegistrationView,
 } from './registration.repository.js';
 import { RegistrationWriter } from './registration.writer.js';
@@ -30,6 +36,13 @@ export type OwnedFileDownload = {
   originalFilename: string;
   sizeBytes: number;
 };
+
+type FileSlot =
+  | 'legal_representative.photo'
+  | 'documents.cnpj_card'
+  | 'documents.company_address_proof'
+  | 'documents.legal_rep_id'
+  | 'documents.bank_proof';
 
 @Injectable()
 export class RegistrationService {
@@ -93,12 +106,45 @@ export class RegistrationService {
     }
   }
 
+  async updateOwn(
+    userId: string,
+    input: RegistrationUpdateInput,
+  ): Promise<RegistrationView> {
+    const current = await this.registrations.findOwn(userId);
+    if (!current) {
+      throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
+    }
+    await this.rejectTakenIdentifiers(input, current.id);
+    const slots = presentFileSlots(input);
+    let saved: SavedFile[] = [];
+    let result: RegistrationUpdateResult;
+    try {
+      saved =
+        slots.length > 0
+          ? await this.files.saveAll(slots.map((slot) => slot.part))
+          : [];
+      result = await this.registrations.inTransaction((client) =>
+        this.writer.update(
+          client,
+          updateDraftFrom(userId, input, slots, saved),
+        ),
+      );
+    } catch (error) {
+      await this.files.discard(saved);
+      throw persistError(error);
+    }
+    await this.files.discard(result.obsoleteFiles);
+    return result.view;
+  }
+
   private async rejectTakenIdentifiers(
-    input: RegistrationInput,
+    input: RegistrationInput | RegistrationUpdateInput,
+    excludeRegistrationId?: string,
   ): Promise<void> {
     const taken = await this.registrations.findTakenIdentifiers(
       input.company.cnpj,
       input.legal_representative.cpf,
+      excludeRegistrationId,
     );
     if (taken.cnpj && taken.cpf) {
       throw new IdentifierConflictException();
@@ -120,6 +166,43 @@ function binaryParts(input: RegistrationInput): UploadedPart[] {
     input.documents.legal_rep_id,
     input.documents.bank_proof,
   ];
+}
+
+function presentFileSlots(
+  input: RegistrationUpdateInput,
+): Array<{ slot: FileSlot; part: UploadedPart }> {
+  const slots: Array<{ slot: FileSlot; part: UploadedPart }> = [];
+  if (input.legal_representative.photo) {
+    slots.push({
+      slot: 'legal_representative.photo',
+      part: input.legal_representative.photo,
+    });
+  }
+  if (input.documents.cnpj_card) {
+    slots.push({
+      slot: 'documents.cnpj_card',
+      part: input.documents.cnpj_card,
+    });
+  }
+  if (input.documents.company_address_proof) {
+    slots.push({
+      slot: 'documents.company_address_proof',
+      part: input.documents.company_address_proof,
+    });
+  }
+  if (input.documents.legal_rep_id) {
+    slots.push({
+      slot: 'documents.legal_rep_id',
+      part: input.documents.legal_rep_id,
+    });
+  }
+  if (input.documents.bank_proof) {
+    slots.push({
+      slot: 'documents.bank_proof',
+      part: input.documents.bank_proof,
+    });
+  }
+  return slots;
 }
 
 function draftFrom(
@@ -159,6 +242,53 @@ function draftFrom(
       company_address_proof: addressProof,
       legal_rep_id: legalRepId,
       bank_proof: bankProof,
+    },
+  };
+}
+
+function updateDraftFrom(
+  userId: string,
+  input: RegistrationUpdateInput,
+  slots: readonly { slot: FileSlot; part: UploadedPart }[],
+  saved: readonly SavedFile[],
+): RegistrationUpdateDraft {
+  if (slots.length !== saved.length) {
+    throw new Error(
+      'A atualização recebeu um número de arquivos diferente dos slots.',
+    );
+  }
+  const bySlot = new Map<FileSlot, SavedFile>();
+  for (const [index, entry] of slots.entries()) {
+    const file = saved[index];
+    if (!file) {
+      throw new Error('A atualização não recebeu o arquivo do slot.');
+    }
+    bySlot.set(entry.slot, file);
+  }
+  const photo = bySlot.get('legal_representative.photo');
+  const cnpjCard = bySlot.get('documents.cnpj_card');
+  const addressProof = bySlot.get('documents.company_address_proof');
+  const legalRepId = bySlot.get('documents.legal_rep_id');
+  const bankProof = bySlot.get('documents.bank_proof');
+  return {
+    userId,
+    recordedAt: new Date(),
+    company: input.company,
+    address: input.address,
+    legal_representative: {
+      full_name: input.legal_representative.full_name,
+      cpf: input.legal_representative.cpf,
+      rg: input.legal_representative.rg,
+      birth_date: input.legal_representative.birth_date,
+      role: input.legal_representative.role,
+      ...(photo ? { photo } : {}),
+    },
+    bank_account: input.bank_account,
+    documents: {
+      ...(cnpjCard ? { cnpj_card: cnpjCard } : {}),
+      ...(addressProof ? { company_address_proof: addressProof } : {}),
+      ...(legalRepId ? { legal_rep_id: legalRepId } : {}),
+      ...(bankProof ? { bank_proof: bankProof } : {}),
     },
   };
 }

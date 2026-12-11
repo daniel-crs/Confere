@@ -24,11 +24,13 @@ const TAKEN_IDENTIFIERS_SQL = `
       SELECT 1
       FROM company_profiles
       WHERE company_profiles.cnpj = $1
+        AND company_profiles.registration_id IS DISTINCT FROM $3::uuid
     ) AS cnpj_taken,
     EXISTS (
       SELECT 1
       FROM legal_representatives
       WHERE legal_representatives.cpf = $2
+        AND legal_representatives.registration_id IS DISTINCT FROM $3::uuid
     ) AS cpf_taken
 `;
 
@@ -258,6 +260,129 @@ const INSERT_DOCUMENTS_SQL = `
     ($1, 'bank_proof', $5, $6, $6)
 `;
 
+const UPDATE_REGISTRATION_SQL = `
+  UPDATE registrations
+  SET
+    truth_declared_at = $2,
+    updated_at = $2
+  WHERE user_id = $1
+  RETURNING id, truth_declared_at, created_at, updated_at
+`;
+
+const UPDATE_COMPANY_SQL = `
+  UPDATE company_profiles
+  SET
+    cnpj = $2,
+    legal_name = $3,
+    trade_name = $4,
+    opening_date = $5,
+    email = $6,
+    phone = $7,
+    website = $8,
+    updated_at = $9
+  WHERE registration_id = $1
+`;
+
+const UPDATE_ADDRESS_SQL = `
+  UPDATE company_addresses
+  SET
+    postal_code = $2,
+    street = $3,
+    neighborhood = $4,
+    city = $5,
+    uf = $6,
+    complement = $7,
+    updated_at = $8
+  WHERE registration_id = $1
+`;
+
+const UPDATE_LEGAL_REPRESENTATIVE_SQL = `
+  UPDATE legal_representatives
+  SET
+    full_name = $2,
+    cpf = $3,
+    rg = $4,
+    birth_date = $5,
+    role = $6,
+    updated_at = $7
+  WHERE registration_id = $1
+`;
+
+const UPDATE_BANK_ACCOUNT_SQL = `
+  UPDATE bank_accounts
+  SET
+    bank_name = $2,
+    agency = $3,
+    account_number = $4,
+    account_type = $5,
+    pix_key_type = $6,
+    pix_key = $7,
+    updated_at = $8
+  WHERE registration_id = $1
+`;
+
+const INSERT_ONE_FILE_SQL = `
+  INSERT INTO files (
+    storage_key,
+    mime_type,
+    size_bytes,
+    original_filename,
+    created_at,
+    updated_at
+  )
+  VALUES ($1, $2, $3, $4, $5, $5)
+  RETURNING id, created_at
+`;
+
+const SELECT_PHOTO_FILE_SQL = `
+  SELECT
+    files.id,
+    files.storage_key,
+    files.mime_type,
+    files.size_bytes,
+    files.original_filename
+  FROM legal_representatives
+  INNER JOIN files
+    ON files.id = legal_representatives.photo_file_id
+  WHERE legal_representatives.registration_id = $1
+`;
+
+const UPDATE_PHOTO_FILE_SQL = `
+  UPDATE legal_representatives
+  SET
+    photo_file_id = $2,
+    updated_at = $3
+  WHERE registration_id = $1
+`;
+
+const SELECT_DOCUMENT_FILE_SQL = `
+  SELECT
+    files.id,
+    files.storage_key,
+    files.mime_type,
+    files.size_bytes,
+    files.original_filename
+  FROM registration_documents
+  INNER JOIN files
+    ON files.id = registration_documents.file_id
+  WHERE registration_documents.registration_id = $1
+    AND registration_documents.document_type = $2
+`;
+
+const UPDATE_DOCUMENT_FILE_SQL = `
+  UPDATE registration_documents
+  SET
+    file_id = $3,
+    updated_at = $4
+  WHERE registration_id = $1
+    AND document_type = $2
+`;
+
+const DELETE_FILE_SQL = `
+  DELETE FROM files
+  WHERE id = $1
+`;
+
 const DOCUMENT_TYPES = [
   'cnpj_card',
   'company_address_proof',
@@ -350,6 +475,14 @@ type OwnFileRow = {
   original_filename: string;
 };
 
+type StoredFileRow = {
+  id: string;
+  storage_key: string;
+  mime_type: string;
+  size_bytes: string | number;
+  original_filename: string;
+};
+
 export type TakenIdentifiers = {
   cnpj: boolean;
   cpf: boolean;
@@ -373,6 +506,31 @@ export type RegistrationDraft = {
     legal_rep_id: SavedFile;
     bank_proof: SavedFile;
   };
+};
+
+export type RegistrationUpdateDraft = {
+  userId: string;
+  recordedAt: Date;
+  company: RegistrationInput['company'];
+  address: RegistrationInput['address'];
+  legal_representative: Omit<
+    RegistrationInput['legal_representative'],
+    'photo'
+  > & {
+    photo?: SavedFile;
+  };
+  bank_account: RegistrationInput['bank_account'];
+  documents: {
+    cnpj_card?: SavedFile;
+    company_address_proof?: SavedFile;
+    legal_rep_id?: SavedFile;
+    bank_proof?: SavedFile;
+  };
+};
+
+export type RegistrationUpdateResult = {
+  view: RegistrationView;
+  obsoleteFiles: SavedFile[];
 };
 
 export type FileView = {
@@ -503,10 +661,11 @@ export class RegistrationRepository implements OnModuleDestroy {
   async findTakenIdentifiers(
     cnpj: string,
     cpf: string,
+    excludeRegistrationId?: string,
   ): Promise<TakenIdentifiers> {
     const result = await this.connection().query<TakenIdentifiersRow>(
       TAKEN_IDENTIFIERS_SQL,
-      [cnpj, cpf],
+      [cnpj, cpf, excludeRegistrationId ?? null],
     );
     const row = result.rows[0];
     return {
@@ -549,6 +708,48 @@ export class RegistrationRepository implements OnModuleDestroy {
     await insertBankAccount(client, registration.id, draft);
     await insertDocuments(client, registration.id, files, draft);
     return toRegistrationView(registration, draft, files);
+  }
+
+  async updateRegistration(
+    client: PoolClient,
+    draft: RegistrationUpdateDraft,
+  ): Promise<RegistrationUpdateResult> {
+    const registration = await updateRegistrationRow(client, draft);
+    await updateCompany(client, registration.id, draft);
+    await updateAddress(client, registration.id, draft);
+    await updateLegalRepresentative(client, registration.id, draft);
+    await updateBankAccount(client, registration.id, draft);
+    const obsoleteFiles: SavedFile[] = [];
+    if (draft.legal_representative.photo) {
+      obsoleteFiles.push(
+        await replacePhotoFile(
+          client,
+          registration.id,
+          draft.legal_representative.photo,
+          draft.recordedAt,
+        ),
+      );
+    }
+    for (const documentType of DOCUMENT_TYPES) {
+      const replacement = draft.documents[documentType];
+      if (!replacement) {
+        continue;
+      }
+      obsoleteFiles.push(
+        await replaceDocumentFile(
+          client,
+          registration.id,
+          documentType,
+          replacement,
+          draft.recordedAt,
+        ),
+      );
+    }
+    const view = await loadOwnView(client, draft.userId);
+    if (!view) {
+      throw new Error('A atualização não devolveu o cadastro.');
+    }
+    return { view, obsoleteFiles };
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -690,6 +891,188 @@ async function insertDocuments(
     files[4]?.id,
     draft.recordedAt,
   ]);
+}
+
+async function updateRegistrationRow(
+  client: PoolClient,
+  draft: RegistrationUpdateDraft,
+): Promise<RegistrationRow> {
+  const result = await client.query<RegistrationRow>(UPDATE_REGISTRATION_SQL, [
+    draft.userId,
+    draft.recordedAt,
+  ]);
+  const row = result.rows[0];
+  if (!row) {
+    throw new Error('A atualização não devolveu o cadastro.');
+  }
+  return row;
+}
+
+async function updateCompany(
+  client: PoolClient,
+  registrationId: string,
+  draft: RegistrationUpdateDraft,
+): Promise<void> {
+  const company = draft.company;
+  await client.query(UPDATE_COMPANY_SQL, [
+    registrationId,
+    company.cnpj,
+    company.legal_name,
+    company.trade_name,
+    company.opening_date,
+    company.email,
+    company.phone,
+    company.website,
+    draft.recordedAt,
+  ]);
+}
+
+async function updateAddress(
+  client: PoolClient,
+  registrationId: string,
+  draft: RegistrationUpdateDraft,
+): Promise<void> {
+  const address = draft.address;
+  await client.query(UPDATE_ADDRESS_SQL, [
+    registrationId,
+    address.postal_code,
+    address.street,
+    address.neighborhood,
+    address.city,
+    address.uf,
+    address.complement,
+    draft.recordedAt,
+  ]);
+}
+
+async function updateLegalRepresentative(
+  client: PoolClient,
+  registrationId: string,
+  draft: RegistrationUpdateDraft,
+): Promise<void> {
+  const representative = draft.legal_representative;
+  await client.query(UPDATE_LEGAL_REPRESENTATIVE_SQL, [
+    registrationId,
+    representative.full_name,
+    representative.cpf,
+    representative.rg,
+    representative.birth_date,
+    representative.role,
+    draft.recordedAt,
+  ]);
+}
+
+async function updateBankAccount(
+  client: PoolClient,
+  registrationId: string,
+  draft: RegistrationUpdateDraft,
+): Promise<void> {
+  const account = draft.bank_account;
+  await client.query(UPDATE_BANK_ACCOUNT_SQL, [
+    registrationId,
+    account.bank_name,
+    account.agency,
+    account.account_number,
+    account.account_type,
+    account.pix_key_type,
+    account.pix_key,
+    draft.recordedAt,
+  ]);
+}
+
+async function replacePhotoFile(
+  client: PoolClient,
+  registrationId: string,
+  file: SavedFile,
+  recordedAt: Date,
+): Promise<SavedFile> {
+  const current = await client.query<StoredFileRow>(SELECT_PHOTO_FILE_SQL, [
+    registrationId,
+  ]);
+  const old = current.rows[0];
+  if (!old) {
+    throw new Error('A troca de foto não encontrou o arquivo atual.');
+  }
+  const inserted = await insertOneFile(client, file, recordedAt);
+  await client.query(UPDATE_PHOTO_FILE_SQL, [
+    registrationId,
+    inserted.id,
+    recordedAt,
+  ]);
+  await client.query(DELETE_FILE_SQL, [old.id]);
+  return toObsoleteFile(old);
+}
+
+async function replaceDocumentFile(
+  client: PoolClient,
+  registrationId: string,
+  documentType: (typeof DOCUMENT_TYPES)[number],
+  file: SavedFile,
+  recordedAt: Date,
+): Promise<SavedFile> {
+  const current = await client.query<StoredFileRow>(SELECT_DOCUMENT_FILE_SQL, [
+    registrationId,
+    documentType,
+  ]);
+  const old = current.rows[0];
+  if (!old) {
+    throw new Error('A troca de documento não encontrou o arquivo atual.');
+  }
+  const inserted = await insertOneFile(client, file, recordedAt);
+  await client.query(UPDATE_DOCUMENT_FILE_SQL, [
+    registrationId,
+    documentType,
+    inserted.id,
+    recordedAt,
+  ]);
+  await client.query(DELETE_FILE_SQL, [old.id]);
+  return toObsoleteFile(old);
+}
+
+async function insertOneFile(
+  client: PoolClient,
+  file: SavedFile,
+  recordedAt: Date,
+): Promise<FileRow> {
+  const result = await client.query<FileRow>(INSERT_ONE_FILE_SQL, [
+    file.storageKey,
+    file.mimeType,
+    file.sizeBytes,
+    file.originalFilename,
+    recordedAt,
+  ]);
+  const row = result.rows[0];
+  if (!row) {
+    throw new Error('A gravação não devolveu o arquivo novo.');
+  }
+  return row;
+}
+
+async function loadOwnView(
+  client: PoolClient,
+  userId: string,
+): Promise<RegistrationView | null> {
+  const registration = await client.query<OwnRegistrationRow>(
+    FIND_OWN_REGISTRATION_SQL,
+    [userId],
+  );
+  const row = registration.rows[0];
+  if (!row) {
+    return null;
+  }
+  const documents = await client.query<OwnDocumentRow>(FIND_OWN_DOCUMENTS_SQL, [
+    userId,
+  ]);
+  return toOwnRegistrationView(row, documents.rows);
+}
+
+function toObsoleteFile(row: StoredFileRow): SavedFile {
+  return {
+    storageKey: row.storage_key,
+    mimeType: row.mime_type,
+    originalFilename: row.original_filename,
+    sizeBytes: Number(row.size_bytes),
+  };
 }
 
 function savedFiles(draft: RegistrationDraft): SavedFile[] {

@@ -13,7 +13,10 @@ import {
   type SavedFile,
 } from './file-store.js';
 import { RegistrationRepository } from './registration.repository.js';
-import type { RegistrationInput } from './registration.schema.js';
+import type {
+  RegistrationInput,
+  RegistrationUpdateInput,
+} from './registration.schema.js';
 import { RegistrationService } from './registration.service.js';
 import {
   FAILING_REGISTRATION_WRITER,
@@ -490,10 +493,33 @@ describe('gravação do cadastro', () => {
     ).resolves.toEqual({ cnpj: true, cpf: false });
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('company_profiles.cnpj = $1'),
-      ['11222333000181', '52998224725'],
+      ['11222333000181', '52998224725', null],
     );
     expect(query.mock.calls[0]?.[0]).toContain(
       'legal_representatives.cpf = $2',
+    );
+    expect(query.mock.calls[0]?.[0]).toContain(
+      'IS DISTINCT FROM $3::uuid',
+    );
+  });
+
+  it('ignora o próprio registration_id na checagem de CNPJ/CPF', async () => {
+    query.mockResolvedValue({ rows: [{ cnpj_taken: false, cpf_taken: false }] });
+
+    await expect(
+      repository.findTakenIdentifiers(
+        '11222333000181',
+        '52998224725',
+        '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      ),
+    ).resolves.toEqual({ cnpj: false, cpf: false });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('IS DISTINCT FROM $3::uuid'),
+      [
+        '11222333000181',
+        '52998224725',
+        '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      ],
     );
   });
 
@@ -551,6 +577,13 @@ describe('gravação do cadastro', () => {
     }
     expect(registrationWriterFromProcess(repository)).not.toBeInstanceOf(
       FailingRegistrationWriter,
+    );
+  });
+
+  it('FailingRegistrationWriter.update falha como o write', () => {
+    const writer = new FailingRegistrationWriter();
+    expect(() => writer.update()).toThrow(
+      'A gravação do cadastro não concluiu.',
     );
   });
 });
@@ -670,6 +703,148 @@ describe('RegistrationService.create', () => {
   });
 });
 
+describe('RegistrationService.updateOwn', () => {
+  const findOwn = vi.fn<(userId: string) => Promise<unknown>>();
+  const findTakenIdentifiers =
+    vi.fn<
+      (
+        cnpj: string,
+        cpf: string,
+        excludeRegistrationId?: string,
+      ) => Promise<{ cnpj: boolean; cpf: boolean }>
+    >();
+  const inTransaction = vi.fn();
+  const saveAll = vi.fn<(parts: unknown[]) => Promise<SavedFile[]>>();
+  const discard = vi.fn<(saved: readonly SavedFile[]) => Promise<void>>();
+  const update = vi.fn();
+  const service = new RegistrationService(
+    {
+      findOwn,
+      findTakenIdentifiers,
+      inTransaction,
+    } as unknown as RegistrationRepository,
+    { saveAll, discard } as unknown as FileStore,
+    { update } as unknown as RegistrationWriter,
+  );
+
+  beforeEach(() => {
+    findOwn.mockReset();
+    findTakenIdentifiers.mockReset();
+    inTransaction.mockReset();
+    saveAll.mockReset();
+    discard.mockReset();
+    update.mockReset();
+    discard.mockResolvedValue(undefined);
+    findOwn.mockResolvedValue({
+      id: '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      company: { legal_name: 'Padaria Exemplo Ltda' },
+    });
+    findTakenIdentifiers.mockResolvedValue({ cnpj: false, cpf: false });
+    inTransaction.mockImplementation(
+      async (callback: (client: object) => unknown) => callback({}),
+    );
+  });
+
+  it('responde 404 sem cadastro e não grava', async () => {
+    findOwn.mockResolvedValue(null);
+
+    await expect(
+      service.updateOwn('user-1', registrationUpdateInput()),
+    ).rejects.toEqual(
+      new ResourceNotFoundException('Cadastro não encontrado.'),
+    );
+    expect(findTakenIdentifiers).not.toHaveBeenCalled();
+    expect(saveAll).not.toHaveBeenCalled();
+    expect(inTransaction).not.toHaveBeenCalled();
+  });
+
+  it('ignora o próprio cadastro na checagem de conflito', async () => {
+    const view = {
+      id: '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      company: { legal_name: 'Padaria Exemplo Atualizada Ltda' },
+    };
+    update.mockResolvedValue({ view, obsoleteFiles: [] });
+
+    await expect(
+      service.updateOwn('user-1', registrationUpdateInput()),
+    ).resolves.toBe(view);
+    expect(findTakenIdentifiers).toHaveBeenCalledWith(
+      '11222333000181',
+      '52998224725',
+      '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+    );
+    expect(saveAll).not.toHaveBeenCalled();
+    expect(discard).toHaveBeenCalledWith([]);
+  });
+
+  it('conflito de CNPJ de outro cadastro não grava', async () => {
+    findTakenIdentifiers.mockResolvedValue({ cnpj: true, cpf: false });
+
+    await expect(
+      service.updateOwn('user-1', registrationUpdateInput()),
+    ).rejects.toEqual(new CnpjConflictException());
+    expect(saveAll).not.toHaveBeenCalled();
+    expect(inTransaction).not.toHaveBeenCalled();
+  });
+
+  it('troca só o arquivo enviado e descarta o binário antigo após commit', async () => {
+    const newFile = saved('cnpj-novo');
+    const obsolete = saved('cnpj-antigo');
+    const view = {
+      id: '8d2c1f40-6b1e-4a7c-9f30-1c2b3a4d5e6f',
+      documents: [{ document_type: 'cnpj_card', file: { id: 'novo' } }],
+    };
+    saveAll.mockResolvedValue([newFile]);
+    update.mockResolvedValue({ view, obsoleteFiles: [obsolete] });
+
+    const input = registrationUpdateInput({
+      documents: {
+        cnpj_card: {
+          filename: 'cartao-cnpj-atualizado.pdf',
+          mimeType: 'application/pdf',
+          content: Buffer.from('%PDF-1.4'),
+        },
+      },
+    });
+
+    await expect(service.updateOwn('user-1', input)).resolves.toBe(view);
+    expect(saveAll).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        documents: { cnpj_card: newFile },
+        legal_representative: expect.not.objectContaining({
+          photo: expect.anything(),
+        }),
+      }),
+    );
+    expect(discard).toHaveBeenCalledWith([obsolete]);
+  });
+
+  it('cenário 11: writer falho responde persist_failed e descarta só os novos', async () => {
+    const newFile = saved('cnpj-novo');
+    saveAll.mockResolvedValue([newFile]);
+    inTransaction.mockImplementation(async () => {
+      throw new Error('A gravação do cadastro não concluiu.');
+    });
+
+    const input = registrationUpdateInput({
+      documents: {
+        cnpj_card: {
+          filename: 'cartao-cnpj-atualizado.pdf',
+          mimeType: 'application/pdf',
+          content: Buffer.from('%PDF-1.4'),
+        },
+      },
+    });
+
+    await expect(service.updateOwn('user-1', input)).rejects.toEqual(
+      new PersistFailedException(),
+    );
+    expect(discard).toHaveBeenCalledWith([newFile]);
+  });
+});
+
 function saved(storageKey: string): SavedFile {
   return {
     storageKey,
@@ -725,5 +900,26 @@ function registrationInput(): RegistrationInput {
       legal_rep_id: file,
       bank_proof: file,
     },
+  };
+}
+
+function registrationUpdateInput(
+  overrides: {
+    documents?: RegistrationUpdateInput['documents'];
+  } = {},
+): RegistrationUpdateInput {
+  const base = registrationInput();
+  return {
+    company: base.company,
+    address: base.address,
+    legal_representative: {
+      full_name: base.legal_representative.full_name,
+      cpf: base.legal_representative.cpf,
+      rg: base.legal_representative.rg,
+      birth_date: base.legal_representative.birth_date,
+      role: base.legal_representative.role,
+    },
+    bank_account: base.bank_account,
+    documents: overrides.documents ?? {},
   };
 }

@@ -57,13 +57,18 @@ export type AddressDraft = {
   complement: string;
 };
 
+export type FileSlot = {
+  file: File | null;
+  savedName: string | null;
+};
+
 export type RepresentativeDraft = {
   full_name: string;
   cpf: string;
   rg: string;
   birth_date: string;
   role: string;
-  photo: File | null;
+  photo: FileSlot;
 };
 
 export type BankDraft = {
@@ -76,10 +81,10 @@ export type BankDraft = {
 };
 
 export type DocumentsDraft = {
-  cnpj_card: File | null;
-  company_address_proof: File | null;
-  legal_rep_id: File | null;
-  bank_proof: File | null;
+  cnpj_card: FileSlot;
+  company_address_proof: FileSlot;
+  legal_rep_id: FileSlot;
+  bank_proof: FileSlot;
 };
 
 export type RegistrationDraft = {
@@ -158,7 +163,7 @@ export function emptyRegistrationDraft(): RegistrationDraft {
       rg: "",
       birth_date: "",
       role: "",
-      photo: null,
+      photo: emptyFileSlot(),
     },
     bankAccount: {
       bank_name: "",
@@ -169,10 +174,10 @@ export function emptyRegistrationDraft(): RegistrationDraft {
       pix_key: "",
     },
     documents: {
-      cnpj_card: null,
-      company_address_proof: null,
-      legal_rep_id: null,
-      bank_proof: null,
+      cnpj_card: emptyFileSlot(),
+      company_address_proof: emptyFileSlot(),
+      legal_rep_id: emptyFileSlot(),
+      bank_proof: emptyFileSlot(),
     },
   };
 }
@@ -263,17 +268,17 @@ export function registrationFormData(draft: RegistrationDraft): FormData {
   appendText(form, "legal_representative.rg", draft.legalRepresentative.rg);
   appendText(form, "legal_representative.birth_date", draft.legalRepresentative.birth_date);
   appendText(form, "legal_representative.role", draft.legalRepresentative.role);
-  appendFile(form, "legal_representative.photo", draft.legalRepresentative.photo);
+  appendFile(form, "legal_representative.photo", draft.legalRepresentative.photo.file);
   appendText(form, "bank_account.bank_name", draft.bankAccount.bank_name);
   appendText(form, "bank_account.agency", draft.bankAccount.agency);
   appendText(form, "bank_account.account_number", draft.bankAccount.account_number);
   appendText(form, "bank_account.account_type", draft.bankAccount.account_type);
   appendOptional(form, "bank_account.pix_key_type", draft.bankAccount.pix_key_type);
   appendOptional(form, "bank_account.pix_key", draft.bankAccount.pix_key);
-  appendFile(form, "documents.cnpj_card", draft.documents.cnpj_card);
-  appendFile(form, "documents.company_address_proof", draft.documents.company_address_proof);
-  appendFile(form, "documents.legal_rep_id", draft.documents.legal_rep_id);
-  appendFile(form, "documents.bank_proof", draft.documents.bank_proof);
+  appendFile(form, "documents.cnpj_card", draft.documents.cnpj_card.file);
+  appendFile(form, "documents.company_address_proof", draft.documents.company_address_proof.file);
+  appendFile(form, "documents.legal_rep_id", draft.documents.legal_rep_id.file);
+  appendFile(form, "documents.bank_proof", draft.documents.bank_proof.file);
   form.append("truth_declared", "true");
   return form;
 }
@@ -441,17 +446,20 @@ function accountTypeMessage(value: string): string | undefined {
   return undefined;
 }
 
-function fileMessage(file: File | null): string | undefined {
-  if (file === null) {
+function fileMessage(slot: FileSlot): string | undefined {
+  if (slot.file === null) {
+    if (slot.savedName !== null) {
+      return undefined;
+    }
     return FILE_REQUIRED;
   }
-  if (!ALLOWED_MIME_TYPES.has(file.type)) {
+  if (!ALLOWED_MIME_TYPES.has(slot.file.type)) {
     return FILE_TYPE;
   }
-  if (file.size === 0) {
+  if (slot.file.size === 0) {
     return FILE_EMPTY;
   }
-  if (file.size > MAX_FILE_BYTES) {
+  if (slot.file.size > MAX_FILE_BYTES) {
     return FILE_TOO_BIG;
   }
   return undefined;
@@ -532,4 +540,404 @@ function checkDigit(base: string, weights: readonly number[]): number {
   }
   const remainder = sum % 11;
   return remainder < 2 ? 0 : 11 - remainder;
+}
+
+const REGISTRATION_EDIT_KEY = "confere.registration.edit";
+const registrationEditListeners = new Set<() => void>();
+let registrationEditRevision = 0;
+
+export function subscribeRegistrationEdit(onChange: () => void): () => void {
+  registrationEditListeners.add(onChange);
+  return () => {
+    registrationEditListeners.delete(onChange);
+  };
+}
+
+export function readRegistrationEditRevision(): number {
+  return registrationEditRevision;
+}
+
+export type RegistrationSnapshot = {
+  company: {
+    cnpj: string;
+    legal_name: string;
+    trade_name: string | null;
+    opening_date: string;
+    email: string;
+    phone: string;
+    website: string | null;
+  };
+  address: {
+    postal_code: string;
+    street: string;
+    neighborhood: string;
+    city: string;
+    uf: string;
+    complement: string | null;
+  };
+  legal_representative: {
+    full_name: string;
+    cpf: string;
+    rg: string;
+    birth_date: string;
+    role: string;
+    photo: {
+      original_filename: string;
+    };
+  };
+  bank_account: {
+    bank_name: string;
+    agency: string;
+    account_number: string;
+    account_type: string;
+    pix_key_type: string | null;
+    pix_key: string | null;
+  };
+  documents: Array<{
+    document_type: string;
+    file: {
+      original_filename: string;
+    };
+  }>;
+};
+
+export type RegistrationEditIntent = {
+  mode: "update" | "edit";
+  step: FormStep;
+  snapshot: RegistrationSnapshot;
+};
+
+export function storeRegistrationEdit(intent: RegistrationEditIntent): void {
+  const storage = registrationEditStorage();
+  if (storage === null) {
+    return;
+  }
+  storage.setItem(REGISTRATION_EDIT_KEY, JSON.stringify(intent));
+  notifyRegistrationEdit();
+}
+
+export function readRegistrationEdit(): RegistrationEditIntent | null {
+  const storage = registrationEditStorage();
+  if (storage === null) {
+    return null;
+  }
+  const raw = storage.getItem(REGISTRATION_EDIT_KEY);
+  if (raw === null) {
+    return null;
+  }
+  try {
+    return registrationEditFromBody(JSON.parse(raw));
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export function clearRegistrationEdit(): void {
+  const storage = registrationEditStorage();
+  if (storage === null) {
+    return;
+  }
+  storage.removeItem(REGISTRATION_EDIT_KEY);
+}
+
+export function registrationDraftFromSnapshot(
+  snapshot: RegistrationSnapshot,
+): RegistrationDraft {
+  return {
+    company: {
+      cnpj: snapshot.company.cnpj,
+      legal_name: snapshot.company.legal_name,
+      trade_name: snapshot.company.trade_name ?? "",
+      opening_date: snapshot.company.opening_date,
+      email: snapshot.company.email,
+      phone: snapshot.company.phone,
+      website: snapshot.company.website ?? "",
+    },
+    address: {
+      postal_code: snapshot.address.postal_code,
+      street: snapshot.address.street,
+      neighborhood: snapshot.address.neighborhood,
+      city: snapshot.address.city,
+      uf: snapshot.address.uf,
+      complement: snapshot.address.complement ?? "",
+    },
+    legalRepresentative: {
+      full_name: snapshot.legal_representative.full_name,
+      cpf: snapshot.legal_representative.cpf,
+      rg: snapshot.legal_representative.rg,
+      birth_date: snapshot.legal_representative.birth_date,
+      role: snapshot.legal_representative.role,
+      photo: fileSlotFromFilename(snapshot.legal_representative.photo.original_filename),
+    },
+    bankAccount: {
+      bank_name: snapshot.bank_account.bank_name,
+      agency: snapshot.bank_account.agency,
+      account_number: snapshot.bank_account.account_number,
+      account_type: snapshot.bank_account.account_type,
+      pix_key_type: snapshot.bank_account.pix_key_type ?? "",
+      pix_key: snapshot.bank_account.pix_key ?? "",
+    },
+    documents: {
+      cnpj_card: documentFileSlot(snapshot.documents, "cnpj_card"),
+      company_address_proof: documentFileSlot(snapshot.documents, "company_address_proof"),
+      legal_rep_id: documentFileSlot(snapshot.documents, "legal_rep_id"),
+      bank_proof: documentFileSlot(snapshot.documents, "bank_proof"),
+    },
+  };
+}
+
+export function registrationSnapshotFromBody(body: unknown): RegistrationSnapshot | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+  const company = companySnapshot(body.company);
+  const address = addressSnapshot(body.address);
+  const legalRepresentative = representativeSnapshot(body.legal_representative);
+  const bankAccount = bankSnapshot(body.bank_account);
+  const documents = documentSnapshots(body.documents);
+  if (
+    company === null ||
+    address === null ||
+    legalRepresentative === null ||
+    bankAccount === null ||
+    documents === null
+  ) {
+    return null;
+  }
+  return {
+    company,
+    address,
+    legal_representative: legalRepresentative,
+    bank_account: bankAccount,
+    documents,
+  };
+}
+
+function registrationEditFromBody(body: unknown): RegistrationEditIntent | null {
+  if (!isRecord(body)) {
+    return null;
+  }
+  if (body.mode !== "update" && body.mode !== "edit") {
+    return null;
+  }
+  if (!isFormStep(body.step)) {
+    return null;
+  }
+  const snapshot = registrationSnapshotFromBody(body.snapshot);
+  if (snapshot === null) {
+    return null;
+  }
+  return {
+    mode: body.mode,
+    step: body.mode === "update" ? 1 : body.step,
+    snapshot,
+  };
+}
+
+function companySnapshot(value: unknown): RegistrationSnapshot["company"] | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const cnpj = requiredText(value, "cnpj");
+  const legalName = requiredText(value, "legal_name");
+  const openingDate = requiredText(value, "opening_date");
+  const email = requiredText(value, "email");
+  const phone = requiredText(value, "phone");
+  if (
+    cnpj === null ||
+    legalName === null ||
+    openingDate === null ||
+    email === null ||
+    phone === null
+  ) {
+    return null;
+  }
+  return {
+    cnpj,
+    legal_name: legalName,
+    trade_name: optionalText(value, "trade_name"),
+    opening_date: openingDate,
+    email,
+    phone,
+    website: optionalText(value, "website"),
+  };
+}
+
+function addressSnapshot(value: unknown): RegistrationSnapshot["address"] | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const postalCode = requiredText(value, "postal_code");
+  const street = requiredText(value, "street");
+  const neighborhood = requiredText(value, "neighborhood");
+  const city = requiredText(value, "city");
+  const uf = requiredText(value, "uf");
+  if (
+    postalCode === null ||
+    street === null ||
+    neighborhood === null ||
+    city === null ||
+    uf === null
+  ) {
+    return null;
+  }
+  return {
+    postal_code: postalCode,
+    street,
+    neighborhood,
+    city,
+    uf,
+    complement: optionalText(value, "complement"),
+  };
+}
+
+function representativeSnapshot(
+  value: unknown,
+): RegistrationSnapshot["legal_representative"] | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const fullName = requiredText(value, "full_name");
+  const cpf = requiredText(value, "cpf");
+  const rg = requiredText(value, "rg");
+  const birthDate = requiredText(value, "birth_date");
+  const role = requiredText(value, "role");
+  const photoName = filenameOf(value.photo);
+  if (
+    fullName === null ||
+    cpf === null ||
+    rg === null ||
+    birthDate === null ||
+    role === null ||
+    photoName === null
+  ) {
+    return null;
+  }
+  return {
+    full_name: fullName,
+    cpf,
+    rg,
+    birth_date: birthDate,
+    role,
+    photo: { original_filename: photoName },
+  };
+}
+
+function bankSnapshot(value: unknown): RegistrationSnapshot["bank_account"] | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const bankName = requiredText(value, "bank_name");
+  const agency = requiredText(value, "agency");
+  const accountNumber = requiredText(value, "account_number");
+  const accountType = requiredText(value, "account_type");
+  if (
+    bankName === null ||
+    agency === null ||
+    accountNumber === null ||
+    accountType === null
+  ) {
+    return null;
+  }
+  return {
+    bank_name: bankName,
+    agency,
+    account_number: accountNumber,
+    account_type: accountType,
+    pix_key_type: optionalText(value, "pix_key_type"),
+    pix_key: optionalText(value, "pix_key"),
+  };
+}
+
+function documentSnapshots(value: unknown): RegistrationSnapshot["documents"] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const documents: RegistrationSnapshot["documents"] = [];
+  for (const item of value) {
+    if (!isRecord(item)) {
+      return null;
+    }
+    const documentType = requiredText(item, "document_type");
+    const originalFilename = filenameOf(item.file);
+    if (documentType === null || originalFilename === null) {
+      return null;
+    }
+    documents.push({
+      document_type: documentType,
+      file: { original_filename: originalFilename },
+    });
+  }
+  return documents;
+}
+
+function requiredText(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  if (typeof value !== "string") {
+    return null;
+  }
+  return value;
+}
+
+function optionalText(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  if (typeof value !== "string") {
+    return null;
+  }
+  return value;
+}
+
+function filenameOf(value: unknown): string | null {
+  if (!isRecord(value) || typeof value.original_filename !== "string") {
+    return null;
+  }
+  const filename = value.original_filename.trim();
+  if (filename === "") {
+    return null;
+  }
+  return filename;
+}
+
+function isFormStep(value: unknown): value is FormStep {
+  return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+function documentFileSlot(
+  documents: RegistrationSnapshot["documents"],
+  documentType: string,
+): FileSlot {
+  const match = documents.find((document) => document.document_type === documentType);
+  if (match === undefined) {
+    return emptyFileSlot();
+  }
+  return fileSlotFromFilename(match.file.original_filename);
+}
+
+function fileSlotFromFilename(originalFilename: string): FileSlot {
+  const filename = originalFilename.trim();
+  if (filename === "") {
+    return emptyFileSlot();
+  }
+  return { file: null, savedName: filename };
+}
+
+function emptyFileSlot(): FileSlot {
+  return { file: null, savedName: null };
+}
+
+function notifyRegistrationEdit(): void {
+  registrationEditRevision += 1;
+  for (const listener of registrationEditListeners) {
+    listener();
+  }
+}
+
+function registrationEditStorage(): Storage | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  return window.sessionStorage;
 }
