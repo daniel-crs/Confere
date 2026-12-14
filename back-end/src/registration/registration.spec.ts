@@ -420,7 +420,8 @@ describe('RegistrationService', () => {
       ) => Promise<unknown>
     >();
   const read = vi.fn<(storageKey: string) => Promise<Buffer>>();
-  const send = vi.fn<(registration: unknown) => Promise<string>>();
+  const send =
+    vi.fn<(registration: unknown, attachments: unknown) => Promise<string>>();
   const service = new RegistrationService(
     {
       findOwn,
@@ -441,6 +442,38 @@ describe('RegistrationService', () => {
     read.mockReset();
     send.mockReset();
   });
+
+  function stubOwnedFilesForSend(): void {
+    findOwnFile.mockImplementation(async (_userId, fileId) => ({
+      id: fileId,
+      storageKey: `storage/${fileId}`,
+      mimeType: 'application/octet-stream',
+      originalFilename: `${fileId}.bin`,
+      sizeBytes: 4,
+    }));
+    read.mockImplementation(async (storageKey) =>
+      Buffer.from(storageKey, 'utf8'),
+    );
+  }
+
+  function registrationForSend(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'reg-1',
+      legal_representative: {
+        photo: { id: 'file-photo' },
+      },
+      documents: [
+        { document_type: 'cnpj_card', file: { id: 'file-cnpj' } },
+        {
+          document_type: 'company_address_proof',
+          file: { id: 'file-address' },
+        },
+        { document_type: 'legal_rep_id', file: { id: 'file-id' } },
+        { document_type: 'bank_proof', file: { id: 'file-bank' } },
+      ],
+      ...overrides,
+    };
+  }
 
   it('responde cadastro ausente sem devolver o objeto', async () => {
     findOwn.mockResolvedValue(null);
@@ -502,28 +535,29 @@ describe('RegistrationService', () => {
   });
 
   it('não insere quando o sender não conclui', async () => {
-    const view = { id: 'reg-1' };
+    const view = registrationForSend();
     findOwn.mockResolvedValue(view);
+    stubOwnedFilesForSend();
     send.mockRejectedValue(new Error('O envio do cadastro não concluiu.'));
 
     await expect(service.sendOwn('user-1')).rejects.toEqual(
       new EmailSendFailedException(),
     );
-    expect(send).toHaveBeenCalledWith(view);
+    expect(send).toHaveBeenCalledWith(view, expect.any(Array));
     expect(insertEmailSend).not.toHaveBeenCalled();
   });
 
   it('insere só depois do sender resolver e devolve a linha', async () => {
-    const view = {
-      id: 'reg-1',
+    const view = registrationForSend({
       company: { legal_name: 'Padaria Exemplo Ltda' },
-    };
+    });
     const recorded = {
       id: '22222222-3333-4444-8555-666666666663',
       sent_at: '2026-12-11T18:40:00.000Z',
       recipient: 'zello@exemplo.com',
     };
     findOwn.mockResolvedValue(view);
+    stubOwnedFilesForSend();
     send.mockResolvedValue('zello@exemplo.com');
     insertEmailSend.mockResolvedValue(recorded);
     const before = Date.now();
@@ -531,7 +565,38 @@ describe('RegistrationService', () => {
     await expect(service.sendOwn('user-1')).resolves.toBe(recorded);
 
     const after = Date.now();
-    expect(send).toHaveBeenCalledWith(view);
+    expect(send).toHaveBeenCalledWith(
+      view,
+      [
+        {
+          filename: 'file-photo.bin',
+          contentType: 'application/octet-stream',
+          content: Buffer.from('storage/file-photo', 'utf8'),
+        },
+        {
+          filename: 'file-cnpj.bin',
+          contentType: 'application/octet-stream',
+          content: Buffer.from('storage/file-cnpj', 'utf8'),
+        },
+        {
+          filename: 'file-address.bin',
+          contentType: 'application/octet-stream',
+          content: Buffer.from('storage/file-address', 'utf8'),
+        },
+        {
+          filename: 'file-id.bin',
+          contentType: 'application/octet-stream',
+          content: Buffer.from('storage/file-id', 'utf8'),
+        },
+        {
+          filename: 'file-bank.bin',
+          contentType: 'application/octet-stream',
+          content: Buffer.from('storage/file-bank', 'utf8'),
+        },
+      ],
+    );
+    expect(findOwnFile).toHaveBeenCalledTimes(5);
+    expect(read).toHaveBeenCalledTimes(5);
     expect(insertEmailSend).toHaveBeenCalledOnce();
     expect(send.mock.invocationCallOrder[0]).toBeLessThan(
       insertEmailSend.mock.invocationCallOrder[0] ?? 0,
@@ -546,8 +611,9 @@ describe('RegistrationService', () => {
   });
 
   it('reenvio acrescenta outra linha sem apagar o histórico', async () => {
-    const view = { id: 'reg-1' };
+    const view = registrationForSend();
     findOwn.mockResolvedValue(view);
+    stubOwnedFilesForSend();
     send.mockResolvedValue('zello@exemplo.com');
     insertEmailSend
       .mockResolvedValueOnce({

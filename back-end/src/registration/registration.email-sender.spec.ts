@@ -9,6 +9,7 @@ import {
 } from './registration.email-sender.js';
 
 const registration = { id: 'cadastro' } as RegistrationView;
+const attachments: never[] = [];
 
 describe('registrationEmailSenderFromProcess', () => {
   it('devolve o recipient lido no momento do envio', async () => {
@@ -20,11 +21,11 @@ describe('registrationEmailSenderFromProcess', () => {
       const sender = registrationEmailSenderFromProcess();
       expect(sender).toBeInstanceOf(DefaultRegistrationEmailSender);
       process.env[EMAIL_RECIPIENT_PROCESS_ENV] = 'primeiro@zello.example';
-      await expect(sender.send(registration)).resolves.toBe(
+      await expect(sender.send(registration, attachments)).resolves.toBe(
         'primeiro@zello.example',
       );
       process.env[EMAIL_RECIPIENT_PROCESS_ENV] = 'segundo@zello.example';
-      await expect(sender.send(registration)).resolves.toBe(
+      await expect(sender.send(registration, attachments)).resolves.toBe(
         'segundo@zello.example',
       );
     } finally {
@@ -40,11 +41,11 @@ describe('registrationEmailSenderFromProcess', () => {
     delete process.env[EMAIL_RECIPIENT_PROCESS_ENV];
     try {
       const sender = registrationEmailSenderFromProcess();
-      await expect(sender.send(registration)).rejects.toThrow(
+      await expect(sender.send(registration, attachments)).rejects.toThrow(
         'O envio do cadastro não concluiu.',
       );
       process.env[EMAIL_RECIPIENT_PROCESS_ENV] = '';
-      await expect(sender.send(registration)).rejects.toThrow(
+      await expect(sender.send(registration, attachments)).rejects.toThrow(
         'O envio do cadastro não concluiu.',
       );
     } finally {
@@ -62,7 +63,7 @@ describe('registrationEmailSenderFromProcess', () => {
       const sender = registrationEmailSenderFromProcess();
       expect(sender).toBeInstanceOf(FailingRegistrationEmailSender);
       delete process.env[EMAIL_SENDER_PROCESS_ENV];
-      expect(() => sender.send(registration)).toThrow(
+      expect(() => sender.send(registration, attachments)).toThrow(
         'O envio do cadastro não concluiu.',
       );
     } finally {

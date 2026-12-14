@@ -15,7 +15,10 @@ import type {
   RegistrationUpdateInput,
   UploadedPart,
 } from './registration.schema.js';
-import { RegistrationEmailSender } from './registration.email-sender.js';
+import {
+  RegistrationEmailSender,
+  type RegistrationEmailAttachment,
+} from './registration.email-sender.js';
 import {
   RegistrationRepository,
   type EmailSendView,
@@ -77,7 +80,8 @@ export class RegistrationService {
     if (!registration) {
       throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
     }
-    const recipient = await this.completedRecipient(registration);
+    const attachments = await this.loadEmailAttachments(userId, registration);
+    const recipient = await this.completedRecipient(registration, attachments);
     return this.registrations.insertEmailSend(
       registration.id,
       new Date(),
@@ -154,11 +158,32 @@ export class RegistrationService {
     return result.view;
   }
 
+  private async loadEmailAttachments(
+    userId: string,
+    registration: RegistrationView,
+  ): Promise<RegistrationEmailAttachment[]> {
+    const fileIds = [
+      registration.legal_representative.photo.id,
+      ...registration.documents.map((document) => document.file.id),
+    ];
+    const attachments: RegistrationEmailAttachment[] = [];
+    for (const fileId of fileIds) {
+      const download = await this.readOwnFile(userId, fileId);
+      attachments.push({
+        filename: download.originalFilename,
+        contentType: download.mimeType,
+        content: download.content,
+      });
+    }
+    return attachments;
+  }
+
   private async completedRecipient(
     registration: RegistrationView,
+    attachments: readonly RegistrationEmailAttachment[],
   ): Promise<string> {
     try {
-      return await this.sender.send(registration);
+      return await this.sender.send(registration, attachments);
     } catch {
       throw new EmailSendFailedException();
     }
