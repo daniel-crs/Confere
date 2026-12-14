@@ -12,6 +12,8 @@ import {
   EMAIL_RECIPIENT_PROCESS_ENV,
   EMAIL_SENDER_PROCESS_ENV,
   FAILING_EMAIL_SENDER,
+  SMTP_JSON_TRANSPORT,
+  SMTP_TRANSPORT_PROCESS_ENV,
 } from '../src/registration/registration.email-sender.js';
 import { clearIssuedSessions } from '../src/session/issued-session.js';
 
@@ -151,6 +153,7 @@ describe('Envio do cadastro por e-mail HTTP (e2e)', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = DATABASE_URL;
     process.env[EMAIL_RECIPIENT_PROCESS_ENV] = CONFIGURED_RECIPIENT;
+    process.env[SMTP_TRANSPORT_PROCESS_ENV] = SMTP_JSON_TRANSPORT;
     delete process.env[EMAIL_SENDER_PROCESS_ENV];
     passwordHasher = new PasswordHasher({ logN: 10 });
     passwordHash = await passwordHasher.hash(PASSWORD);
@@ -160,6 +163,7 @@ describe('Envio do cadastro por e-mail HTTP (e2e)', () => {
 
   afterAll(async () => {
     delete process.env[EMAIL_SENDER_PROCESS_ENV];
+    delete process.env[SMTP_TRANSPORT_PROCESS_ENV];
     await app.close();
     await pool.end();
     await clearBinaryDirectory();

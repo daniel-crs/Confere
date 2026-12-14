@@ -55,5 +55,12 @@ export class FileStore {
 }
 
 export function registrationBinaryDirectory(): string {
-  return path.join(os.tmpdir(), 'confere-registration', String(process.pid));
+  const configured = process.env.CONFERE_REGISTRATION_FILES_DIR;
+  if (typeof configured === 'string' && configured.length > 0) {
+    return configured;
+  }
+  // Vitest: PID isola suítes e2e em paralelo. Local: pasta estável sobrevive a reinício.
+  const segment =
+    process.env.VITEST !== undefined ? String(process.pid) : 'local';
+  return path.join(os.tmpdir(), 'confere-registration', segment);
 }

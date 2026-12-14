@@ -580,16 +580,20 @@ async function postEmailSend(token: string): Promise<EmailSendPostOutcome> {
     if (response.status === 401) {
       return { status: "unauthenticated" };
     }
-    if (response.status === 500) {
-      return { status: "failed" };
-    }
     if (response.status === 201) {
       return { status: "sent" };
+    }
+    if (
+      response.status === 404 ||
+      response.status === 500 ||
+      response.status >= 400
+    ) {
+      return { status: "failed" };
     }
     return { status: "unavailable" };
   } catch (error) {
     if (error instanceof TypeError) {
-      return { status: "unavailable" };
+      return { status: "failed" };
     }
     throw error;
   }
