@@ -134,6 +134,15 @@ export class ContractExceptionFilter extends BaseExceptionFilter {
       });
       return;
     }
+    if (exception instanceof EmailSendFailedException) {
+      this.reply(host, HttpStatus.INTERNAL_SERVER_ERROR, {
+        error: {
+          code: 'email_send_failed',
+          message: EMAIL_SEND_FAILED_MESSAGE,
+        },
+      });
+      return;
+    }
     super.catch(exception, host);
   }
 
@@ -154,6 +163,7 @@ const CPF_CONFLICT_MESSAGE = 'Este CPF já está vinculado a outro cadastro.';
 const IDENTIFIER_CONFLICT_MESSAGE =
   'CNPJ e CPF já estão vinculados a outro cadastro.';
 const PERSIST_FAILED_MESSAGE = 'Não foi possível salvar o cadastro.';
+const EMAIL_SEND_FAILED_MESSAGE = 'Não foi possível enviar o cadastro.';
 
 export class UnauthenticatedException extends Error {
   constructor() {
@@ -201,6 +211,13 @@ export class PersistFailedException extends Error {
   constructor() {
     super(PERSIST_FAILED_MESSAGE);
     this.name = 'PersistFailedException';
+  }
+}
+
+export class EmailSendFailedException extends Error {
+  constructor() {
+    super(EMAIL_SEND_FAILED_MESSAGE);
+    this.name = 'EmailSendFailedException';
   }
 }
 

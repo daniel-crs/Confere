@@ -22,8 +22,7 @@ Este documento é o **contrato HTTP** da v1: método, caminho, quem chama, entra
 | Arquivos | Foto 3×4 e os 4 documentos entram no mesmo `multipart/form-data` do criar e do atualizar |
 | `PUT` e arquivo omitido | Mantém o arquivo já salvo daquele slot |
 | `PUT` e arquivo enviado | Substitui só aquele slot |
-| Falha no meio do salvar, atualizar, apagar ou enviar | **500**; o cadastro anterior permanece como estava e nenhum envio novo é registrado |
-| Confirmação de exclusão | Passo da interface. A API apaga quando `DELETE` é chamado |
+| Falha no meio do salvar, atualizar ou enviar | **500**; o cadastro anterior permanece como estava e nenhum envio novo é registrado |
 | CEP | `GET /v1/postal-codes/{postal_code}`. O provedor externo fica fora do contrato |
 | CEP sem retorno | **404**; o cliente preenche logradouro, bairro, cidade e UF na mão |
 | O que não sai na resposta | `password_hash`, senha em claro e `storage_key` |
@@ -33,7 +32,7 @@ Este documento é o **contrato HTTP** da v1: método, caminho, quem chama, entra
 
 ## Visão geral
 
-A pessoa convidada autentica com e-mail e senha, consulta o CEP enquanto preenche o endereço no cliente e só então envia o cadastro inteiro. Depois disso visualiza o agregado, baixa foto e documentos, substitui o cadastro salvo, apaga o agregado ou pede o envio à equipe Zello.
+A pessoa convidada autentica com e-mail e senha, consulta o CEP enquanto preenche o endereço no cliente e só então envia o cadastro inteiro. Depois disso visualiza o agregado, baixa foto e documentos, substitui o cadastro salvo ou pede o envio à equipe Zello.
 
 | Método | Caminho | Regra | Quem chama |
 | --- | --- | --- | --- |
@@ -42,7 +41,6 @@ A pessoa convidada autentica com e-mail e senha, consulta o CEP enquanto preench
 | `GET` | `/v1/postal-codes/{postal_code}` | R03 | Usuário autenticado |
 | `POST` | `/v1/registrations` | R04 | Usuário autenticado sem cadastro |
 | `PUT` | `/v1/registrations/me` | R06 | Usuário autenticado com cadastro |
-| `DELETE` | `/v1/registrations/me` | R07 | Usuário autenticado com cadastro |
 | `GET` | `/v1/files/{id}` | R05 | Usuário autenticado, dono do arquivo |
 | `GET` | `/v1/registrations/me/email-sends` | R05, R08 | Usuário autenticado com cadastro |
 | `POST` | `/v1/registrations/me/email-sends` | R08 | Usuário autenticado com cadastro |
@@ -763,41 +761,6 @@ O **200** é o JSON da seção Respostas.
 
 ---
 
-### DELETE /v1/registrations/me
-
-**Resumo:** Apaga o cadastro salvo, os arquivos e o histórico de envios.
-
-**Descrição:** Hard delete do agregado. A conta em `users` permanece, e o próximo `GET /v1/registrations/me` responde **404**. A confirmação irreversível é da interface; cancelar essa confirmação significa não chamar esta rota.
-
-**Quem chama:** Usuário autenticado que tem cadastro.
-
-**Regra:** R07.
-
-**Autenticação:** Obrigatória.
-
-#### Respostas
-
-**204 No Content** — sem corpo. Cadastro, metadados, binários e `email_sends` foram removidos.
-
-**401 Unauthorized** — sessão ausente ou expirada.
-
-**404 Not Found** — não há cadastro deste usuário.
-
-**500 Internal Server Error** — falha ao remover. O cadastro permanece utilizável.
-
-#### Exemplo de requisição
-
-```bash
-curl -X DELETE "$BASE_URL/v1/registrations/me" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### Exemplo de resposta
-
-**204** sem corpo.
-
----
-
 ### GET /v1/files/{id}
 
 **Resumo:** Baixa a foto 3×4 ou um documento do próprio usuário.
@@ -1061,7 +1024,7 @@ Corpo de **200** em `GET /v1/postal-codes/{postal_code}`.
 
 ### Erro
 
-Corpo JSON de **400**, **401**, **404**, **409** e **500**. **204** não tem corpo.
+Corpo JSON de **400**, **401**, **404**, **409** e **500**.
 
 ```json
 {
@@ -1095,7 +1058,7 @@ Ordem em que a API decide o status, para o teste não depender de qual falha apa
 3. No `POST /v1/registrations`, cadastro deste usuário já existente (**409** `registration_exists`), antes de validar o corpo.
 4. Validação de campos e arquivos (**400**).
 5. CNPJ ou CPF de outro cadastro (**409**).
-6. Falha ao persistir, apagar ou enviar (**500**), com o estado anterior intacto.
+6. Falha ao persistir ou enviar (**500**), com o estado anterior intacto.
 
 | HTTP | `error.code` | Quando | O que o cliente faz |
 | --- | --- | --- | --- |
@@ -1108,7 +1071,6 @@ Ordem em que a API decide o status, para o teste não depender de qual falha apa
 | **409** | `cpf_conflict` | `legal_representative.cpf` já usado em outro cadastro | `fields` aponta `legal_representative.cpf` |
 | **409** | `identifier_conflict` | CNPJ e CPF de outros cadastros conflitam na mesma requisição | `fields` lista os dois |
 | **500** | `persist_failed` | `POST` ou `PUT` do cadastro não concluiu a gravação | O salvo anterior (se havia) continua valendo; nada parcial fica visível |
-| **500** | `delete_failed` | `DELETE` não concluiu | O cadastro segue disponível |
 | **500** | `email_send_failed` | O e-mail não foi enviado | O histórico não ganha linha |
 
 Mensagens estáveis:
@@ -1124,7 +1086,6 @@ Mensagens estáveis:
 | `cpf_conflict` | Este CPF já está vinculado a outro cadastro. |
 | `identifier_conflict` | CNPJ e CPF já estão vinculados a outro cadastro. |
 | `persist_failed` | Não foi possível salvar o cadastro. |
-| `delete_failed` | Não foi possível excluir o cadastro. |
 | `email_send_failed` | Não foi possível enviar o cadastro. |
 
 Mensagens de campo usadas na validação:
@@ -1153,7 +1114,7 @@ Mensagens de campo usadas na validação:
 | **R01** Autenticar convidado | E-mail e senha; credencial ruim sem revelar se a conta existe | `POST /v1/auth/login` → **200** ou **401** `invalid_credentials` |
 | **R01** Sessão seguinte | Pedidos seguintes carregam o token | `Authorization: Bearer` nas demais rotas; falha → **401** `unauthenticated` |
 | **R01** Home conforme o cadastro | Distingue estado vazio e cadastro salvo logo após o login | `has_registration` |
-| **R02** Sem cadastro | Estado vazio; visualizar, editar, excluir e enviar indisponíveis | `GET /v1/registrations/me` → **404**; `PUT`, `DELETE` e `email-sends` → **404** |
+| **R02** Sem cadastro | Estado vazio; visualizar, editar e enviar indisponíveis | `GET /v1/registrations/me` → **404**; `PUT` e `email-sends` → **404** |
 | **R02** Checklist dos 4 documentos | Orientação de interface, sem recurso | tipos em `documents[].document_type` só depois de salvar |
 | **R02** Iniciar o formulário | Não cria linha | nenhum `POST` até a confirmação de R04 |
 | **R03** Etapas no cliente | Empresa, endereço, representante, banco e documentos valem na gravação | campos do `POST` e do `PUT` |
@@ -1169,9 +1130,6 @@ Mensagens de campo usadas na validação:
 | **R06** Editar seção ou o todo | A mesma substituição, depois de nova declaração | `PUT /v1/registrations/me` |
 | **R06** Histórico preservado | Envio não some na edição | `PUT` não apaga `email_sends` |
 | **R06** Sair sem confirmar | O salvo permanece | ausência de `PUT`; `PUT` inválido → **400** ou **500** sem substituir |
-| **R07** Excluir | Remove dados, arquivos e histórico; a conta fica | `DELETE /v1/registrations/me` → **204** |
-| **R07** Confirmação | Passo da interface | a API só vê o `DELETE` |
-| **R07** Falha ao remover | Cadastro segue no estado salvo | **500** `delete_failed` |
 | **R08** Enviar o persistido | Sem corpo; destinatário configurado da Zello | `POST /v1/registrations/me/email-sends` → **201** |
 | **R08** Histórico, inclusive vazio | Lista completa, mais recente primeiro | `GET /v1/registrations/me/email-sends` → **200** com `[]` ou itens |
 | **R08** Reenvio | Cada sucesso acrescenta uma linha | novo `POST` |
@@ -1186,6 +1144,7 @@ Mensagens de campo usadas na validação:
 | Logout e renovação de token | Sem rota. Sessão inválida responde **401** |
 | Checklist de 9 documentos | A v1 usa os 4 slots de `document_type` |
 | Rascunho e `PATCH` por seção | O cliente guarda o preenchimento. Só `POST` e `PUT` persistem, com declaração |
+| Exclusão do cadastro | O usuário autenticado não apaga o cadastro salvo (antigo R07). Sem `DELETE /v1/registrations/me` |
 | Upload solto de arquivo | Arquivo entra no `POST` ou no `PUT` do cadastro |
 | Provedor externo de CEP | Só o resultado (`street`, `neighborhood`, `city`, `uf`) ou **404** |
 | Paginação e rate limit | Fora deste contrato |

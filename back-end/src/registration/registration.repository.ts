@@ -126,6 +126,27 @@ const FIND_OWN_EMAIL_SENDS_SQL = `
   ORDER BY email_sends.sent_at DESC
 `;
 
+const INSERT_EMAIL_SEND_SQL = `
+  INSERT INTO email_sends (
+    id,
+    registration_id,
+    sent_at,
+    recipient,
+    created_at
+  )
+  VALUES (
+    gen_random_uuid(),
+    $1,
+    $2,
+    $3,
+    $2
+  )
+  RETURNING
+    id,
+    sent_at,
+    recipient
+`;
+
 const FIND_OWN_FILE_SQL = `
   SELECT
     files.id,
@@ -635,6 +656,22 @@ export class RegistrationRepository implements OnModuleDestroy {
     return {
       email_sends: sends.rows.map(toEmailSendView),
     };
+  }
+
+  async insertEmailSend(
+    registrationId: string,
+    sentAt: Date,
+    recipient: string,
+  ): Promise<EmailSendView> {
+    const result = await this.connection().query<OwnEmailSendRow>(
+      INSERT_EMAIL_SEND_SQL,
+      [registrationId, sentAt, recipient],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error('O envio não devolveu a linha gravada.');
+    }
+    return toEmailSendView(row);
   }
 
   async findOwnFile(

@@ -8,11 +8,11 @@ Este documento descreve **funcionalidades**: o que o sistema precisa fazer, com 
 
 ## Escopo da versão 1
 
-Na primeira versão, o usuário convidado autentica com e-mail e senha, inicia e preenche o cadastro da pessoa jurídica em etapas, revisa e salva, depois visualiza, edita, exclui ou envia o cadastro por e-mail.
+Na primeira versão, o usuário convidado autentica com e-mail e senha, inicia e preenche o cadastro da pessoa jurídica em etapas, revisa e salva, depois visualiza, edita ou envia o cadastro por e-mail.
 
 **Ator principal:** usuário convidado por e-mail (conta já criada; não existe self-service de criar conta).
 
-Limite da v1: autenticação por convite, cadastro PJ em etapas (empresa, endereço, representante, banco, documentos, revisão), persistência e gestão do cadastro salvo (editar, excluir, enviar por e-mail). Documentos obrigatórios são os **4 slots** definidos neste documento.
+Limite da v1: autenticação por convite, cadastro PJ em etapas (empresa, endereço, representante, banco, documentos, revisão), persistência e gestão do cadastro salvo (visualizar, editar, enviar por e-mail). Documentos obrigatórios são os **4 slots** definidos neste documento.
 
 ### Cobertura das capacidades da v1
 
@@ -22,7 +22,7 @@ Cada capacidade abaixo tem funcionalidade com **quem usa**, **comportamento espe
 | --- | --- | --- |
 | **Autenticação** | R01 | Autenticar usuário convidado |
 | **Cadastro PJ** | R02, R03, R04 | Iniciar cadastro; preencher em etapas; revisar e salvar |
-| **Gestão do cadastro** | R05, R06, R07 | Visualizar; editar; excluir |
+| **Gestão do cadastro** | R05, R06 | Visualizar; editar |
 | **Envio** | R08 | Enviar cadastro por e-mail + histórico |
 
 | ID | Funcionalidade | Cobre (Entra agora) |
@@ -33,7 +33,6 @@ Cada capacidade abaixo tem funcionalidade com **quem usa**, **comportamento espe
 | R04 | Revisar e salvar cadastro | Revisão, declaração de veracidade e persistência |
 | R05 | Visualizar cadastro salvo | Consulta do cadastro persistido e status de envio |
 | R06 | Editar cadastro | Edição por seção e atualização completa |
-| R07 | Excluir cadastro | Remoção total com confirmação |
 | R08 | Enviar cadastro por e-mail | Envio à equipe Zello e histórico (incluindo vazio) |
 
 ---
@@ -105,7 +104,7 @@ Deixar claro que ainda não há cadastro e permitir o início do preenchimento d
 
 - Checklist do estado sem cadastro = **4 documentos** obrigatórios (Cartão CNPJ, comprovante de endereço da empresa, documento de identidade do representante legal, comprovante bancário) — **não** a lista de 9 itens do Figma.
 - Iniciar cadastro é o único gatilho para abrir um formulário novo a partir do estado sem cadastro.
-- Sem cadastro salvo, as ações de visualizar, editar, excluir e enviar **não** estão disponíveis.
+- Sem cadastro salvo, as ações de visualizar, editar e enviar **não** estão disponíveis.
 
 ---
 
@@ -216,7 +215,7 @@ Consultar o cadastro salvo por seção e o status relacionado a envios.
 1. O sistema exibe os dados salvos agrupados por seção (empresa, endereço, representante, banco, documentos).
 2. Indica o status de envio (ainda não enviado, ou informação de atualização/envio quando houver).
 3. Disponibiliza o histórico de envios, inclusive o estado vazio quando ainda não houve envio.
-4. A partir desse estado, o usuário pode acionar edição (R06), exclusão (R07) ou envio (R08).
+4. A partir desse estado, o usuário pode acionar edição (R06) ou envio (R08).
 
 ### Se der errado
 
@@ -278,42 +277,6 @@ Corrigir ou completar o cadastro sem recomeçar do zero — por seção ou o cad
 
 ---
 
-## R07 — Excluir cadastro
-
-### Quem usa
-
-Usuário autenticado com cadastro salvo.
-
-### Objetivo
-
-Remover completamente o cadastro (dados e documentos), com confirmação explícita.
-
-### Comportamento esperado
-
-1. O usuário solicita a exclusão total.
-2. O sistema exige confirmação explícita, avisando que a remoção de dados e documentos é irreversível.
-3. Após confirmar, o cadastro completo é removido.
-4. O usuário volta ao estado sem cadastro; para cadastrar de novo, precisa iniciar um novo cadastro (R02).
-
-### Se der errado
-
-| Situação | Comportamento esperado |
-| --- | --- |
-| Usuário cancela a confirmação | Nada é apagado; permanece com o cadastro salvo. |
-| Solicita exclusão sem confirmar | **Não apaga** — exclusão só ocorre após confirmação explícita. |
-| Sem sessão | Não executa exclusão; exige login. |
-| Sem cadastro salvo | Exclusão não está disponível. |
-| Falha ao remover | Cadastro permanece; usuário continua no estado com cadastro salvo. |
-
-### Regras de negócio
-
-- Exclusão **nunca** é imediata: a confirmação explícita é passo obrigatório da v1.
-- Confirmar remove **todo** o cadastro (dados + documentos) e leva ao estado sem cadastro.
-- Cancelar ou fechar a confirmação deixa o cadastro intacto.
-- Após exclusão bem-sucedida, ações de visualizar, editar, excluir e enviar deixam de estar disponíveis até existir novo cadastro salvo.
-
----
-
 ## R08 — Enviar cadastro por e-mail
 
 ### Quem usa
@@ -360,5 +323,6 @@ Referência curta — detalhe de telas e classificação completa no [mapeamento
 | **Fica para depois** | Recuperação de senha — sem comportamento na v1. |
 | **Sai** | Self-service de criar conta — acesso só por convite. |
 | **Sai** | Checklist com 9 documentos — v1 usa os 4 slots obrigatórios. |
+| **Sai** | Exclusão do cadastro — o usuário não exclui o cadastro salvo (antigo R07). |
 
 **Não entra neste documento** (tarefas seguintes): [Modelo do banco](https://app.clickup.com/t/86e42mf4n), endpoints e QA. Layout e copy permanecem no Figma.

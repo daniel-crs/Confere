@@ -9,6 +9,7 @@ import {
   ContractExceptionFilter,
   CpfConflictException,
   IdentifierConflictException,
+  EmailSendFailedException,
   PersistFailedException,
   RegistrationExistsException,
   ResourceNotFoundException,
@@ -101,6 +102,21 @@ describe('ContractExceptionFilter', () => {
     });
     expect(registration.body.error).not.toHaveProperty('fields');
     expect(persist.body.error).not.toHaveProperty('fields');
+  });
+
+  it('responde email_send_failed sem fields', () => {
+    const response = capture(filter, new EmailSendFailedException());
+
+    expect(response).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: 'email_send_failed',
+          message: 'Não foi possível enviar o cadastro.',
+        },
+      },
+    });
+    expect(response.body.error).not.toHaveProperty('fields');
   });
 
   it('aponta os campos nos conflitos de CNPJ e CPF', () => {

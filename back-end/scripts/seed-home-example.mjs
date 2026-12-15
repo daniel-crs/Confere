@@ -8,7 +8,6 @@ import pg from 'pg';
 const DATABASE_URL =
   process.env.DATABASE_URL ??
   'postgresql://confere:confere@localhost:5432/confere_login_prova';
-const NEST_PID = Number(process.env.NEST_PID ?? '25760');
 const EMAIL = 'convidado@exemplo.com';
 const PASSWORD = 'senha-exemplo';
 const RECORDED_AT = '2026-11-20T18:00:00.000Z';
@@ -30,7 +29,9 @@ const FILES = [
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
 const hasher = new PasswordHasher({ logN: 10 });
 const passwordHash = await hasher.hash(PASSWORD);
-const binDir = path.join(os.tmpdir(), 'confere-registration', String(NEST_PID));
+const binDir =
+  process.env.CONFERE_REGISTRATION_FILES_DIR ??
+  path.join(os.tmpdir(), 'confere-registration', 'local');
 await mkdir(binDir, { recursive: true });
 
 await pool.query('TRUNCATE TABLE users RESTART IDENTITY CASCADE');

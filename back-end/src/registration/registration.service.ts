@@ -4,6 +4,7 @@ import { FileStore } from './file-store.js';
 import {
   CnpjConflictException,
   CpfConflictException,
+  EmailSendFailedException,
   IdentifierConflictException,
   PersistFailedException,
   RegistrationExistsException,
@@ -15,7 +16,12 @@ import type {
   UploadedPart,
 } from './registration.schema.js';
 import {
+  RegistrationEmailSender,
+  type RegistrationEmailAttachment,
+} from './registration.email-sender.js';
+import {
   RegistrationRepository,
+  type EmailSendView,
   type EmailSendsView,
   type RegistrationDraft,
   type RegistrationUpdateDraft,
@@ -50,6 +56,7 @@ export class RegistrationService {
     private readonly registrations: RegistrationRepository,
     private readonly files: FileStore,
     private readonly writer: RegistrationWriter,
+    private readonly sender: RegistrationEmailSender,
   ) {}
 
   async readOwn(userId: string): Promise<RegistrationView> {
@@ -66,6 +73,20 @@ export class RegistrationService {
       throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
     }
     return emailSends;
+  }
+
+  async sendOwn(userId: string): Promise<EmailSendView> {
+    const registration = await this.registrations.findOwn(userId);
+    if (!registration) {
+      throw new ResourceNotFoundException(REGISTRATION_NOT_FOUND);
+    }
+    const attachments = await this.loadEmailAttachments(userId, registration);
+    const recipient = await this.completedRecipient(registration, attachments);
+    return this.registrations.insertEmailSend(
+      registration.id,
+      new Date(),
+      recipient,
+    );
   }
 
   async readOwnFile(
@@ -135,6 +156,37 @@ export class RegistrationService {
     }
     await this.files.discard(result.obsoleteFiles);
     return result.view;
+  }
+
+  private async loadEmailAttachments(
+    userId: string,
+    registration: RegistrationView,
+  ): Promise<RegistrationEmailAttachment[]> {
+    const fileIds = [
+      registration.legal_representative.photo.id,
+      ...registration.documents.map((document) => document.file.id),
+    ];
+    const attachments: RegistrationEmailAttachment[] = [];
+    for (const fileId of fileIds) {
+      const download = await this.readOwnFile(userId, fileId);
+      attachments.push({
+        filename: download.originalFilename,
+        contentType: download.mimeType,
+        content: download.content,
+      });
+    }
+    return attachments;
+  }
+
+  private async completedRecipient(
+    registration: RegistrationView,
+    attachments: readonly RegistrationEmailAttachment[],
+  ): Promise<string> {
+    try {
+      return await this.sender.send(registration, attachments);
+    } catch {
+      throw new EmailSendFailedException();
+    }
   }
 
   private async rejectTakenIdentifiers(
