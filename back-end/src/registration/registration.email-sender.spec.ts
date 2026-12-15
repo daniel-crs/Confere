@@ -1,4 +1,38 @@
 import type { RegistrationView } from './registration.repository.js';
+
+const { sentMessages } = vi.hoisted(() => ({
+  sentMessages: [] as Array<{
+    text: string;
+    html: string;
+    attachments: Array<{
+      filename: string;
+      cid?: string;
+      contentDisposition?: string;
+    }>;
+  }>,
+}));
+
+vi.mock('nodemailer', async () => {
+  const actual =
+    await vi.importActual<typeof import('nodemailer')>('nodemailer');
+  return {
+    default: {
+      ...actual.default,
+      createTransport(
+        ...args: Parameters<typeof actual.default.createTransport>
+      ) {
+        const transport = actual.default.createTransport(...args);
+        const sendMail = transport.sendMail.bind(transport);
+        transport.sendMail = ((mail, callback) => {
+          sentMessages.push(mail as (typeof sentMessages)[number]);
+          return sendMail(mail, callback);
+        }) as typeof transport.sendMail;
+        return transport;
+      },
+    },
+  };
+});
+
 import {
   DefaultRegistrationEmailSender,
   EMAIL_RECIPIENT_PROCESS_ENV,
@@ -92,6 +126,61 @@ describe('registrationEmailSenderFromProcess', () => {
       await expect(sender.send(registration, attachments)).resolves.toBe(
         'segundo@zello.example',
       );
+    } finally {
+      restoreAll(previous);
+    }
+  });
+
+  it('lista cada anexo na vertical com o texto do documento', async () => {
+    const previous = snapshot(smtpEnvNames);
+    delete process.env[EMAIL_SENDER_PROCESS_ENV];
+    process.env[EMAIL_RECIPIENT_PROCESS_ENV] = 'equipe@zello.example';
+    process.env[SMTP_TRANSPORT_PROCESS_ENV] = SMTP_JSON_TRANSPORT;
+    process.env[SMTP_FROM_PROCESS_ENV] = 'confere@zello.example';
+    const withDocuments = {
+      ...registration,
+      documents: [
+        {
+          document_type: 'cnpj_card',
+          file: { original_filename: 'cnpj.pdf' },
+        },
+      ],
+    } as unknown as RegistrationView;
+    sentMessages.length = 0;
+    try {
+      const sender = registrationEmailSenderFromProcess();
+      await sender.send(withDocuments, attachments);
+      const message = sentMessages[0];
+      expect(message?.text).toContain(
+        [
+          'Anexos',
+          'Foto do representante legal',
+          'foto.jpg',
+          '',
+          'Cartão CNPJ',
+          'cnpj.pdf',
+        ].join('\n'),
+      );
+      expect(message?.html).toContain('<h2>Anexos</h2><ul>');
+      expect(message?.html).toContain(
+        '<li style="display:block;margin:0 0 24px 0;"><strong>Foto do representante legal</strong><br><img src="cid:anexo-0@confere" alt="Foto do representante legal" style="display:block;width:100%;max-width:560px;height:auto;border:0;margin:8px 0;">foto.jpg</li>',
+      );
+      expect(message?.html).toContain(
+        '<li style="display:block;margin:0 0 24px 0;"><strong>Cartão CNPJ</strong><br>cnpj.pdf</li>',
+      );
+      expect(message?.html.indexOf('Foto do representante legal')).toBeLessThan(
+        message?.html.indexOf('Cartão CNPJ') ?? -1,
+      );
+      expect(message?.html).not.toContain('inline-block');
+      expect(message?.attachments[0]).toMatchObject({
+        filename: 'foto.jpg',
+        cid: 'anexo-0@confere',
+        contentDisposition: 'inline',
+      });
+      expect(message?.attachments[1]).toMatchObject({
+        filename: 'cnpj.pdf',
+      });
+      expect(message?.attachments[1]?.cid).toBeUndefined();
     } finally {
       restoreAll(previous);
     }
